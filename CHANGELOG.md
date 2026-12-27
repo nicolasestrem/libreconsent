@@ -45,6 +45,8 @@ All notable changes to this project are documented in this file.
 
 ### Security
 
+- Updated transitive Vite and Undici to patched releases.
+
 - `vite` now resolves to 8.1.6 through a scoped `'vite@<8.1.6'` override in
   `pnpm-workspace.yaml`, closing five Dependabot advisories filed against
   8.1.5: GHSA-587h-7wmj-h5pm (CVE-2026-112942, `launch-editor`'s
