@@ -366,4 +366,183 @@ describe("Consent Mode head bootstrap (CM-1, CM-3)", () => {
       ],
     ]);
   });
+
+  test("ignores custom Symbol.iterator on deniedRegions array", () => {
+    const regions = ["fr"];
+    Object.defineProperty(regions, Symbol.iterator, {
+      *value() {
+        // Intentionally yield nothing to verify Symbol.iterator is bypassed.
+      },
+    });
+    const target: TestWindow = {
+      libreconsentConsentMode: {
+        enabled: true,
+        defaults: { deniedRegions: regions },
+      },
+    };
+
+    installConsentModeDefaults(target);
+
+    expect(commands(target)).toEqual([
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "denied",
+          ad_storage: "denied",
+          ad_user_data: "denied",
+          ad_personalization: "denied",
+          wait_for_update: 500,
+          region: ["FR"],
+        },
+      ],
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "granted",
+          ad_storage: "granted",
+          ad_user_data: "granted",
+          ad_personalization: "granted",
+        },
+      ],
+    ]);
+  });
+
+  test("reads deniedRegions.length once when Proxy changes length between reads", () => {
+    let lengthReads = 0;
+    const regions = new Proxy(["fr"], {
+      get(targetObj, prop, receiver) {
+        if (prop === "length") {
+          lengthReads += 1;
+          return lengthReads === 1 ? 1 : 0;
+        }
+        return Reflect.get(targetObj, prop, receiver);
+      },
+    });
+    const target: TestWindow = {
+      libreconsentConsentMode: {
+        enabled: true,
+        defaults: { deniedRegions: regions },
+      },
+    };
+
+    installConsentModeDefaults(target);
+
+    expect(lengthReads).toBe(1);
+    expect(commands(target)).toEqual([
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "denied",
+          ad_storage: "denied",
+          ad_user_data: "denied",
+          ad_personalization: "denied",
+          wait_for_update: 500,
+          region: ["FR"],
+        },
+      ],
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "granted",
+          ad_storage: "granted",
+          ad_user_data: "granted",
+          ad_personalization: "granted",
+        },
+      ],
+    ]);
+  });
+
+  test("fails closed for sparse deniedRegions even when Array.prototype is polluted", () => {
+    const prev = Object.getOwnPropertyDescriptor(Array.prototype, "1");
+    Object.defineProperty(Array.prototype, "1", {
+      value: "DE",
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const regions: unknown[] = ["FR"];
+      regions[2] = "ES";
+      const target: TestWindow = {
+        libreconsentConsentMode: {
+          enabled: true,
+          defaults: { deniedRegions: regions },
+        },
+      };
+
+      installConsentModeDefaults(target);
+
+      expect(commands(target)).toEqual([
+        [
+          "consent",
+          "default",
+          {
+            analytics_storage: "denied",
+            ad_storage: "denied",
+            ad_user_data: "denied",
+            ad_personalization: "denied",
+            wait_for_update: 500,
+          },
+        ],
+      ]);
+    } finally {
+      if (prev === undefined) {
+        delete (Array.prototype as unknown[])[1];
+      } else {
+        Object.defineProperty(Array.prototype, "1", prev);
+      }
+    }
+  });
+
+  test("reads mapping signal getter once without TOCTOU drift", () => {
+    let adStorageReads = 0;
+    const mapping: Record<string, unknown> = {};
+    Object.defineProperty(mapping, "ad_storage", {
+      enumerable: true,
+      get() {
+        adStorageReads += 1;
+        return adStorageReads === 1
+          ? { mode: "fixed", value: "denied" }
+          : "marketing";
+      },
+    });
+    const target: TestWindow = {
+      libreconsentConsentMode: {
+        enabled: true,
+        defaults: { deniedRegions: ["FR"] },
+        mapping,
+      },
+    };
+
+    installConsentModeDefaults(target);
+
+    expect(adStorageReads).toBe(1);
+    expect(commands(target)).toEqual([
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "denied",
+          ad_storage: "denied",
+          ad_user_data: "denied",
+          ad_personalization: "denied",
+          wait_for_update: 500,
+          region: ["FR"],
+        },
+      ],
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "granted",
+          ad_storage: "denied",
+          ad_user_data: "granted",
+          ad_personalization: "granted",
+        },
+      ],
+    ]);
+  });
 });

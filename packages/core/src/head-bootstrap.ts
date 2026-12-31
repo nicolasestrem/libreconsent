@@ -46,6 +46,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function hasOwn(target: object, key: PropertyKey): boolean {
+  return Reflect.apply(Object.prototype.hasOwnProperty, target, [key]);
+}
+
 function normalizeRegionalDefaults(value: unknown): string[] | null {
   if (!isRecord(value)) {
     return null;
@@ -60,11 +64,19 @@ function normalizeRegionalDefaults(value: unknown): string[] | null {
     }
   }
   const regions = value.deniedRegions;
-  if (!Array.isArray(regions) || regions.length === 0) {
+  if (!Array.isArray(regions)) {
+    return null;
+  }
+  const length = regions.length;
+  if (!Number.isInteger(length) || length < 1) {
     return null;
   }
   const seen = new Set<string>();
-  for (const region of regions) {
+  for (let index = 0; index < length; index += 1) {
+    if (!hasOwn(regions, index)) {
+      return null;
+    }
+    const region: unknown = regions[index];
     if (typeof region !== "string") {
       return null;
     }
@@ -121,13 +133,14 @@ function normalizeMapping(
     ...DEFAULT_MAPPING,
   };
   for (const signal of SIGNALS) {
-    if (
-      !Reflect.apply(Object.prototype.hasOwnProperty, value, [signal]) ||
-      value[signal] === undefined
-    ) {
+    if (!hasOwn(value, signal)) {
       continue;
     }
-    const normalized = normalizeMappingValue(value[signal]);
+    const raw: unknown = value[signal];
+    if (raw === undefined) {
+      continue;
+    }
+    const normalized = normalizeMappingValue(raw);
     if (normalized === null) {
       return null;
     }
