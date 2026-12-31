@@ -3,10 +3,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  closeSync,
   copyFileSync,
-  createReadStream,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -23,6 +25,7 @@ import { failUsage, reportUsageError } from "./cli-usage.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
 import { quickstartAssetPaths } from "./quickstart-assets.mjs";
 import {
+  parseTrailingJson,
   RELEASE_VERSION,
   releasePackages,
   repositoryRoot,
@@ -139,19 +142,6 @@ function isInside(parent, candidate) {
       relative !== ".." &&
       !path.isAbsolute(relative))
   );
-}
-
-function parseNpmJson(output, label) {
-  for (let index = 0; index < output.length; index += 1) {
-    const character = output[index];
-    if (character !== "{" && character !== "[") continue;
-    try {
-      return JSON.parse(output.slice(index));
-    } catch {
-      // npm can prefix progress output before its JSON response.
-    }
-  }
-  fail(`${label}: npm output did not contain valid JSON`);
 }
 
 function assertDirectory(directory, label) {
@@ -340,7 +330,11 @@ function verifyRegistryPackage(manifestPackage, packageName) {
   const output = runNpm(
     publicRegistryArgs(["view", `${packageName}@${RELEASE_VERSION}`, "--json"]),
   );
-  const registryPackage = parseNpmJson(output, packageName);
+  const registryPackage = parseTrailingJson(
+    output,
+    packageName,
+    "npm output did not contain valid JSON",
+  );
   if (
     manifestPackage?.name !== packageName ||
     registryPackage?.name !== packageName ||
@@ -388,7 +382,7 @@ function writeConsumerProject(consumerRoot) {
         },
         devDependencies: {
           typescript: "5.9.3",
-          vite: "7.0.0",
+          vite: "8.4.6",
         },
       },
       null,
@@ -696,25 +690,49 @@ function startStaticServer(root) {
     const requested =
       pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
     const candidate = path.resolve(staticRoot, requested);
-    if (
-      path.relative(staticRoot, candidate).startsWith("..") ||
-      candidate === staticRoot ||
-      !existsSync(candidate) ||
-      !statSync(candidate).isFile()
-    ) {
+    if (!isInside(staticRoot, candidate) || candidate === staticRoot) {
       response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
       response.end("Not found");
       return;
     }
-    response.writeHead(200, {
-      "content-type":
-        mimeTypes[path.extname(candidate)] ?? "application/octet-stream",
-    });
-    if (request.method === "HEAD") {
-      response.end();
+    let descriptor;
+    try {
+      descriptor = openSync(candidate, "r");
+    } catch {
+      response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      response.end("Not found");
       return;
     }
-    createReadStream(candidate).pipe(response);
+    try {
+      if (!fstatSync(descriptor).isFile()) {
+        response.writeHead(404, {
+          "content-type": "text/plain; charset=utf-8",
+        });
+        response.end("Not found");
+        return;
+      }
+      const headers = {
+        "content-type":
+          mimeTypes[path.extname(candidate)] ?? "application/octet-stream",
+      };
+      if (request.method === "HEAD") {
+        response.writeHead(200, headers);
+        response.end();
+        return;
+      }
+      const body = readFileSync(descriptor);
+      response.writeHead(200, headers);
+      response.end(body);
+    } catch {
+      if (!response.headersSent) {
+        response.writeHead(404, {
+          "content-type": "text/plain; charset=utf-8",
+        });
+        response.end("Not found");
+      }
+    } finally {
+      closeSync(descriptor);
+    }
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -841,6 +859,7 @@ export async function runRegistryConsumerGate({ approval, output }) {
         commit: manifest.commit,
         completedAt: new Date().toISOString(),
         packageVersions: {
+          "@libreconsent/bridge": RELEASE_VERSION,
           "@libreconsent/core": RELEASE_VERSION,
           "@libreconsent/ui": RELEASE_VERSION,
         },

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,12 +66,50 @@ const PROHIBITED_PATTERNS = [
   },
 
   // G-1: reading a third-party `__tcfapi` in packages/bridge stays legal;
-  // becoming a TCF provider (assigning it) never does.
+  // becoming a TCF provider, emitting a TC string, or claiming a CMP ID never does.
   { label: "__tcfapi =", requirement: "G-1", expression: /__tcfapi\s*=/g },
   {
     label: "window.__tcfapi =",
     requirement: "G-1",
-    expression: /\bwindow\.__tcfapi\s*=/g,
+    expression: /\b(?:window|globalThis|self)\.__tcfapi\s*=/g,
+  },
+  {
+    label: "global[__tcfapi] =",
+    requirement: "G-1",
+    expression:
+      /\b(?:window|globalThis|self)\s*\[\s*["'`]__tcfapi["'`]\s*\]\s*=/g,
+  },
+  {
+    label: "Object.defineProperty __tcfapi",
+    requirement: "G-1",
+    expression:
+      /\bObject\.defineProperty\s*\((?:[^,()]|\([^()]*\))*,\s*["'`]__tcfapi["'`]/g,
+  },
+  {
+    label: "Object.defineProperties __tcfapi",
+    requirement: "G-1",
+    expression: /\bObject\.defineProperties\s*\([^;]*\b__tcfapi\b["'`]?\s*:/g,
+  },
+  {
+    label: "Reflect.set __tcfapi",
+    requirement: "G-1",
+    expression:
+      /\bReflect\.set\s*\((?:[^,()]|\([^()]*\))*,\s*["'`]__tcfapi["'`]/g,
+  },
+  {
+    label: "__tcfapi provider property",
+    requirement: "G-1",
+    expression: /[{,]\s*["'`]?__tcfapi["'`]?\s*:/g,
+  },
+  {
+    label: "TC string emission",
+    requirement: "G-1",
+    expression: /\btcString\s*[:=]\s*["'`][^"'`]*["'`]/g,
+  },
+  {
+    label: "cmpId claim",
+    requirement: "G-1",
+    expression: /\bcmpId\s*[:=]\s*\d+/g,
   },
 ];
 
@@ -391,5 +430,66 @@ describe("library guardrails", () => {
         "packages/core/src/synthetic.ts",
       ).map((finding) => finding.description),
     ).toEqual(["packages/core/src/synthetic.ts:1: fetch("]);
+  });
+
+  test("the G-1 scanner catches provider/emission patterns and allows read-only consumption", () => {
+    expect(
+      findViolations(
+        [
+          "interface Host { __tcfapi?: TcfApi; }",
+          'const api = Reflect.get(window, "__tcfapi");',
+          'Object.defineProperty(prototype, "src", { set() {} });',
+          "const chosen = hasApi ? __tcfapi : fallback;",
+          'const readAgain = window["__tcfapi"];',
+        ].join("\n"),
+        "packages/bridge/src/synthetic.ts",
+      ),
+    ).toEqual([]);
+
+    const positiveCases = [
+      ["globalThis.__tcfapi = () => {};", "window.__tcfapi ="],
+      ["self.__tcfapi = () => {};", "window.__tcfapi ="],
+      ['window["__tcfapi"] = () => {};', "global[__tcfapi] ="],
+      ["globalThis[`__tcfapi`] = () => {};", "global[__tcfapi] ="],
+      [
+        'Object.defineProperty(getGlobal(), "__tcfapi", { value: fn });',
+        "Object.defineProperty __tcfapi",
+      ],
+      [
+        "Object.defineProperties(window, { __tcfapi: { value: fn } });",
+        "Object.defineProperties __tcfapi",
+      ],
+      ['Reflect.set(window, "__tcfapi", fn);', "Reflect.set __tcfapi"],
+      [
+        "Object.assign(window, { __tcfapi: fn });",
+        "__tcfapi provider property",
+      ],
+      [
+        'Object.assign(window, { a: 1, "__tcfapi": fn });',
+        "__tcfapi provider property",
+      ],
+      ['const payload = { tcString: "CP..." };', "TC string emission"],
+      ["const cmp = { cmpId: 42 };", "cmpId claim"],
+    ];
+
+    for (const [snippet, expectedPattern] of positiveCases) {
+      const patterns = findViolations(
+        snippet,
+        "packages/bridge/src/synthetic.ts",
+      ).map((finding) => finding.pattern);
+      expect(patterns, `expected ${expectedPattern} for: ${snippet}`).toContain(
+        expectedPattern,
+      );
+    }
+
+    expect(
+      findViolations(
+        [
+          'Object.defineProperty(prototype, "src", { set() {} })',
+          'const api = Reflect.get(window, "__tcfapi");',
+        ].join("\n"),
+        "packages/bridge/src/synthetic.ts",
+      ),
+    ).toEqual([]);
   });
 });

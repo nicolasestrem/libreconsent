@@ -10,6 +10,11 @@ zero critical/serious axe violations on the banner, the preferences modal (with 
 cookie table disclosed), the opt-out dialog, and the persistent settings button,
 in both light and dark themes.
 
+**2026-12-31 automated baseline (Playwright / Chromium `1255`, `@playwright/test@1.65.2`, `@axe-core/playwright@4.14.1`):**
+- `pnpm a11y` passes (`22/22`, zero critical/serious violations across light/dark themes and reduced motion).
+- Unit / M3 Chromium layout probes (`e42a1ef`) verified initial modal-banner `Shift+Tab` trap (F-03), `focusable()` skipping `input[type="hidden"]` and `[inert]` across shadow boundaries + `dispose()` `restoreFocus = false` (F-30), `<label for>` + `aria-labelledby` cookie tables + `.lc-check` ≥ 24×24 px (F-12), `color-scheme` (F-10), `box`/`modal`/`bar-bottom` safe-area and Safari-safe centering (F-11), GPC-honored `role="status"` contrast (`16.42:1` light / `14.51:1` dark / `21:1` forced colors), and `blocked.label` placeholder `role="region"` + focus restoration (F-13).
+- **Not verified in automation (all manual checkboxes below remain unchecked):** NVDA/VoiceOver/Narrator screen-reader runs, real Safari 15.4+ hardware, 200% browser zoom, manual RTL review, live host-page `scroll-padding-bottom`, and known backlog item `.lc-cookies` `scrollable-region-focusable` at `320×568` (`packages/ui/src/modal.ts:98`, `KG-17`).
+
 ## Keyboard
 
 - [ ] The banner is reachable and fully operable with the keyboard alone; no
@@ -44,6 +49,9 @@ Test with at least one of NVDA + Firefox, VoiceOver + Safari, or Narrator + Edge
 - [ ] The opt-out dialog is announced as a modal dialog with its title and its
       explanation, and its state message is announced when the opt-out is
       already in force.
+- [ ] When GPC is active, the opt-out dialog's `role="status"` confirmation
+      (`ui.optOut.gpcHonored`) is announced, and the persistent settings button
+      announces its `ui.settings.gpcHonored` suffix (CA `11 CCR § 7025(c)(6)`).
 
 ## Visual
 
@@ -61,6 +69,12 @@ Test with at least one of NVDA + Firefox, VoiceOver + Safari, or Narrator + Edge
       so a distinction drawn with theme tokens alone collapses; system colours
       such as `Canvas` and `CanvasText` are honoured instead.
 - [ ] In a right-to-left document the layout mirrors and remains usable.
+- [ ] **WCAG 2.2 AA — 2.4.11 Focus Not Obscured:** fixed `bar-bottom` banner and
+      `.lc-fab` do not obscure focused host controls (document optional host
+      `scroll-padding-bottom`).
+- [ ] **WCAG 2.2 AA — 2.5.8 Target Size Minimum:** interactive controls
+      (checkboxes, close/disclosure buttons) meet ≥ 24×24 CSS px or spacing
+      exception (`.lc-check` ≥ 24×24 px shipped in M3 F-12).
 
 ## Integration
 

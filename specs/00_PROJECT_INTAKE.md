@@ -14,7 +14,7 @@
 
 ## Constraints
 
-- **C-1:** €0 recurring cost for an operator running libreconsent, on any number of sites. This excludes IAB TCF registration (~€1,350–1,500/yr) and therefore excludes building a certified CMP.
+- **C-1:** €0 recurring cost for an operator running libreconsent, on any number of sites. This excludes IAB TCF registration (€1,575/yr in 2026; revised 2027 structure effective 2027-01-01: €1,575/yr private CMP, €2,075/yr commercial CMP, €750/yr "own purposes based on a CMP service", +€200 per additional technical environment — per secondary corroboration of IAB Europe's 2026-12-03 comms PDF; verify directly against the official PDF before external publication) and therefore excludes building a certified CMP.
 - **C-2:** Open source, freely forkable. This structurally excludes TCF certification (CMP-ID liability model).
 - **C-3:** Must not endanger AdSense revenue on EEA/UK/CH-audience domains → those domains use Google's own free certified CMP ("Privacy & messaging"); libreconsent takes a bridge role there.
 - **C-4:** One integration API across all domains regardless of which banner runs (bridge mode).
@@ -25,10 +25,10 @@
 
 - **S-1:** A site using libreconsent fires **zero** Google collect requests before consent (E2E-proven).
 - **S-2:** Consent Mode v2 defaults are set before any Google tag on every configured page load.
-- **S-3:** WCAG 2.1 AA banner/modal; Reject-all as easy as Accept-all.
+- **S-3:** WCAG 2.1 AA banner/modal (with WCAG 2.2 AA `2.4.11` / `2.5.8` tracked in `A11Y_CHECKLIST.md`); Reject-all as easy as Accept-all.
 - **S-4:** GPC honored automatically on US-audience domains.
 - **S-5:** Same `getConsent()`/events API works on a domain running Google Privacy & messaging (bridge).
-- **S-6:** v1.0.0 published to npm under an OSI license, with quickstarts for: basic site, GTM site, AdSense-EEA (bridge) site, US-only site.
+- **S-6:** v1.0.0 published to npm under an OSI license, with quickstarts for: basic site, GTM site, AdSense-EEA (bridge) site, US-only site *(achieved; current release line: v1.1.1)*.
 
 ## Explicit exclusions (intake-level)
 

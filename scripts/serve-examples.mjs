@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: MIT
 import { open, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, relative, resolve } from "node:path";
+import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 const examplesRoot = resolve(process.cwd(), "examples");
 const headSnippetPath = resolve(
@@ -83,9 +84,12 @@ function resolveFixturePath(decodedPathname) {
     : relativePath;
   const filePath = resolve(examplesRoot, requestedPath);
 
+  const rel = relative(examplesRoot, filePath);
   if (
-    relative(examplesRoot, filePath).startsWith("..") ||
-    filePath === examplesRoot
+    rel === "" ||
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    isAbsolute(rel)
   ) {
     return null;
   }
@@ -199,7 +203,7 @@ const server = createServer(async (request, response) => {
     response.end(
       html.replace(
         headSnippetMarker,
-        `<script data-libreconsent-head-artifact>${headSnippet}</script>`,
+        () => `<script data-libreconsent-head-artifact>${headSnippet}</script>`,
       ),
     );
   } catch {

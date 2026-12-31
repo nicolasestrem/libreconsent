@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { createReadStream } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, relative, resolve } from "node:path";
+import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 const staticRoot = resolve(
   process.cwd(),
@@ -34,9 +33,12 @@ function resolveStaticPath(decodedPathname) {
     : relativePath;
   const filePath = resolve(staticRoot, requestedPath);
 
+  const rel = relative(staticRoot, filePath);
   if (
-    relative(staticRoot, filePath).startsWith("..") ||
-    filePath === staticRoot
+    rel === "" ||
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    isAbsolute(rel)
   ) {
     return null;
   }
@@ -66,26 +68,37 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  let fileHandle;
   try {
-    await access(filePath);
-    const fileStats = await stat(filePath);
-    if (!fileStats.isFile()) {
-      sendText(response, 404, "Not found");
-      return;
-    }
+    fileHandle = await open(filePath, "r");
   } catch {
     sendText(response, 404, "Not found");
     return;
   }
 
-  const contentType =
-    mimeTypes[extname(filePath)] ?? "application/octet-stream";
-  response.writeHead(200, { "content-type": contentType });
-  if (request.method === "HEAD") {
-    response.end();
-    return;
+  try {
+    const fileStats = await fileHandle.stat();
+    if (!fileStats.isFile()) {
+      sendText(response, 404, "Not found");
+      return;
+    }
+    const contentType =
+      mimeTypes[extname(filePath)] ?? "application/octet-stream";
+    if (request.method === "HEAD") {
+      response.writeHead(200, { "content-type": contentType });
+      response.end();
+      return;
+    }
+    const body = await fileHandle.readFile();
+    response.writeHead(200, { "content-type": contentType });
+    response.end(body);
+  } catch {
+    if (!response.headersSent) {
+      sendText(response, 404, "Not found");
+    }
+  } finally {
+    await fileHandle.close();
   }
-  createReadStream(filePath).pipe(response);
 });
 
 server.listen(port, "127.0.0.1", () => {

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MIT
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 
 function randomPort() {
   return 43_000 + Math.floor(Math.random() * 1_000);
 }
 
-function startServer(port) {
+function startServer(port, env = {}) {
   const child = spawn(
     process.execPath,
     ["scripts/serve-static-quickstarts.mjs"],
     {
-      env: { ...process.env, PORT: String(port) },
+      env: { ...process.env, PORT: String(port), ...env },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -58,8 +61,41 @@ describe("ordinary static quickstart server", () => {
       );
       expect(legacyAlias.status).toBe(404);
       expect(regionApi.status).toBe(404);
+
+      const head = await fetch(
+        `${baseUrl}/vendor/libreconsent/core/index.global.js`,
+        { method: "HEAD" },
+      );
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
+
+      const directory = await fetch(
+        `${baseUrl}/quickstarts/basic-consent-mode`,
+      );
+      expect(directory.status).toBe(404);
+
+      const traversal = await fetch(`${baseUrl}/..%2fpackage.json`);
+      expect(traversal.status).toBe(403);
     } finally {
       await stopServer(server);
+    }
+  });
+
+  test("serves files whose names start with two dots inside the static root", async () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), "libreconsent-static-"));
+    writeFileSync(path.join(sandbox, "..notes.txt"), "safe file");
+    const port = randomPort();
+    const server = await startServer(port, {
+      LIBRECONSENT_STATIC_ROOT: sandbox,
+    });
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/..notes.txt`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("safe file");
+    } finally {
+      await stopServer(server);
+      rmSync(sandbox, { force: true, recursive: true });
     }
   });
 });

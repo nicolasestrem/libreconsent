@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // Theme Studio — interactive customizer for the libreconsent banner.
 //
 // Plain browser script: loads after the /dist/ IIFE bundles, exercises the

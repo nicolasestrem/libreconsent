@@ -24,7 +24,9 @@ configure and host yourself.
 Most "free" CMPs are freemium products shaped by certification economics.
 Publishers serving Google ads to visitors in the EEA, UK, or Switzerland must
 use a Google-certified CMP integrated with IAB TCF. Registration in that
-framework costs roughly €1,350–1,500 a year with annual recertification, and
+framework costs €1,575 a year in 2026 (€2,075/year for commercial CMPs from
+January 2027, plus per-environment fees — verify directly against IAB Europe's
+2026-12-03 PDF before external citation) with annual recertification, and
 the TC string embeds a CMP ID validated against the paid registry. IAB holds
 the registered CMP-ID owner responsible for the behavior of every deployment,
 which is structurally incompatible with software anyone may fork and
@@ -43,7 +45,7 @@ mixed portfolio. The reasoning is recorded in
 
 ## Install
 
-All four packages are published on npm at `1.0.0` under MIT.
+All four packages are published on npm at `1.1.1` under MIT (unreleased maintenance and security changes are tracked in [CHANGELOG.md](CHANGELOG.md) under `[Unreleased]` until the next release is cut).
 
 ```sh
 pnpm add @libreconsent/core @libreconsent/ui
@@ -158,20 +160,20 @@ points to copy.
 
 ## Google implementation sources
 
-The Google-specific quickstarts were rechecked on **2026-07-29** against:
+The Google-specific quickstarts were rechecked on **2026-12-31** against:
 
-- [Set up consent mode on websites](https://developers.google.com/tag-platform/security/guides/consent):
+- [Set up consent mode on websites](https://developers.google.com/tag-platform/security/guides/consent) (updated 2026-10-13 UTC):
   defaults precede commands that send measurement data; later choices update
   consent.
-- [Create a consent mode template](https://developers.google.com/tag-platform/tag-manager/templates/consent-apis):
+- [Create a consent mode template](https://developers.google.com/tag-platform/tag-manager/templates/consent-apis) (updated 2026-07-30 UTC):
   GTM consent templates use Consent Initialization - All Pages and the
   template consent APIs.
-- [The data layer](https://developers.google.com/tag-platform/tag-manager/datalayer):
+- [The data layer](https://developers.google.com/tag-platform/tag-manager/datalayer) (updated 2026-11-06 UTC):
   current container initialization ordering.
 - [Google consent requirements for AdSense publishers](https://support.google.com/adsense/answer/13554116?hl=en)
   and [Google CMP overview](https://support.google.com/adsense/answer/16918505?hl=en):
   personalized ads in the EEA, UK, and Switzerland require a Google-certified
-  TCF CMP.
+  TCF CMP (TCF v2.4 per `admanager/answer/10076805`).
 - [US-state privacy guidance for Google Ads](https://support.google.com/google-ads/answer/9614122?hl=en)
   and [publishers](https://support.google.com/admanager/answer/9561023?hl=en):
   GPC and restricted-data-processing behavior remains product-specific.
@@ -181,7 +183,8 @@ The Google-specific quickstarts were rechecked on **2026-07-29** against:
 - No telemetry, phone-home request, CDN, or external asset is built into core,
   UI, or bridge.
 - Nothing is persisted before an explicit decision. US implied grant and GPC
-  state remain in memory and are recomputed on every load.
+  state remain in memory and are recomputed on every load (with GPC-honored
+  confirmation displayed in `@libreconsent/ui` for CA `11 CCR § 7025(c)(6)`).
 - Declarative gates are the guaranteed prior-blocking path. Dynamic script
   interception is a documented best-effort safety net.
 - The bridge is fixture-tested but has **not** been validated on a real AdSense

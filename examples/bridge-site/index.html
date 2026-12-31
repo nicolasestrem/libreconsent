@@ -264,7 +264,7 @@
         });
 
         window.__bridgeEffects = () => ({
-          ...JSON.parse(JSON.stringify(effects)),
+          ...structuredClone(effects),
           sameDataLayer: window.dataLayer === seededDataLayer,
           sameGtag: window.gtag === seededGtag,
         });
@@ -347,7 +347,7 @@
           api.on(type, (detail) => {
             window.__bridgeEvents.push({
               type,
-              detail: JSON.parse(JSON.stringify(detail)),
+              detail: structuredClone(detail),
             });
           });
         }

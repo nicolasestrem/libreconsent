@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,22 +14,96 @@ function leadingSpaces(line) {
   return line.length - line.trimStart().length;
 }
 
-function isContentLine(line) {
-  return line.trim().length > 0 && !line.trimStart().startsWith("#");
+function stripInlineYamlComment(line) {
+  let quote = null;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (quote === "'") {
+      if (character === "'") {
+        if (line[index + 1] === "'") {
+          index += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (quote === '"') {
+      if (character === "\\") {
+        index += 1;
+      } else if (character === '"') {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (character === "#" && (index === 0 || /\s/.test(line[index - 1]))) {
+      return line.slice(0, index);
+    }
+  }
+  return line;
 }
 
-function stepIndentFor(lines, usesLine) {
-  for (let index = usesLine; index >= 0; index -= 1) {
-    if (/^\s*-\s+/.test(lines[index] ?? "")) {
-      return leadingSpaces(lines[index] ?? "");
+function unquoteYamlScalar(value) {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed.at(-1) === "'") {
+    return trimmed.slice(1, -1).replaceAll("''", "'");
+  }
+  if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed.at(-1) === '"') {
+    return trimmed.slice(1, -1).replace(/\\(["\\])/g, "$1");
+  }
+  return trimmed;
+}
+
+function computeBlockScalarLines(lines) {
+  const inBlock = new Array(lines.length).fill(false);
+  let blockIndent = null;
+
+  for (const [index, rawLine] of lines.entries()) {
+    if (blockIndent !== null) {
+      if (rawLine.trim().length === 0) {
+        inBlock[index] = true;
+        continue;
+      }
+      if (leadingSpaces(rawLine) > blockIndent) {
+        inBlock[index] = true;
+        continue;
+      }
+      blockIndent = null;
+    }
+
+    const stripped = stripInlineYamlComment(rawLine);
+    if (
+      /^\s*(?:-\s*)?(?:[^:#"']+|"[^"]*"|'[^']*')\s*:\s*[|>](?:[+-][1-9]?|[1-9][+-]?)?\s*$/.test(
+        stripped,
+      )
+    ) {
+      blockIndent = leadingSpaces(rawLine);
     }
   }
 
-  return leadingSpaces(lines[usesLine] ?? "");
+  return inBlock;
 }
 
-function stepEndFor(lines, usesLine, stepIndent) {
-  for (let index = usesLine + 1; index < lines.length; index += 1) {
+function isContentLine(strippedLine) {
+  return strippedLine.trim().length > 0;
+}
+
+function stepStartFor(lines, usesLine) {
+  for (let index = usesLine; index >= 0; index -= 1) {
+    if (/^\s*-\s+/.test(lines[index] ?? "")) {
+      return index;
+    }
+  }
+
+  return usesLine;
+}
+
+function stepEndFor(lines, stepStart, stepIndent) {
+  for (let index = stepStart + 1; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
     if (/^\s*-\s+/.test(line) && leadingSpaces(line) === stepIndent) {
       return index;
@@ -38,10 +113,11 @@ function stepEndFor(lines, usesLine, stepIndent) {
   return lines.length;
 }
 
-function childIndentFor(lines, start, end, parentIndent) {
+function childIndentFor(strippedLines, inBlock, start, end, parentIndent) {
   let childIndent = Number.POSITIVE_INFINITY;
   for (let index = start; index < end; index += 1) {
-    const line = lines[index] ?? "";
+    if (inBlock[index]) continue;
+    const line = strippedLines[index] ?? "";
     if (!isContentLine(line)) continue;
     const indent = leadingSpaces(line);
     if (indent > parentIndent) childIndent = Math.min(childIndent, indent);
@@ -50,12 +126,18 @@ function childIndentFor(lines, start, end, parentIndent) {
   return Number.isFinite(childIndent) ? childIndent : undefined;
 }
 
-function checkoutDisablesCredentialPersistence(lines, usesLine) {
-  const stepIndent = stepIndentFor(lines, usesLine);
-  const stepEnd = stepEndFor(lines, usesLine, stepIndent);
+function checkoutDisablesCredentialPersistence(
+  strippedLines,
+  inBlock,
+  usesLine,
+) {
+  const stepStart = stepStartFor(strippedLines, usesLine);
+  const stepIndent = leadingSpaces(strippedLines[stepStart] ?? "");
+  const stepEnd = stepEndFor(strippedLines, stepStart, stepIndent);
   const stepChildIndent = childIndentFor(
-    lines,
-    usesLine + 1,
+    strippedLines,
+    inBlock,
+    stepStart + 1,
     stepEnd,
     stepIndent,
   );
@@ -63,11 +145,12 @@ function checkoutDisablesCredentialPersistence(lines, usesLine) {
   if (stepChildIndent === undefined) return false;
 
   let withLine;
-  for (let index = usesLine + 1; index < stepEnd; index += 1) {
-    const line = lines[index] ?? "";
+  for (let index = stepStart + 1; index < stepEnd; index += 1) {
+    if (inBlock[index]) continue;
+    const line = strippedLines[index] ?? "";
     if (
       leadingSpaces(line) === stepChildIndent &&
-      /^\s*with\s*:\s*(?:#.*)?$/.test(line)
+      /^\s*(?:with|"with"|'with')\s*:\s*$/.test(line)
     ) {
       withLine = index;
       break;
@@ -78,7 +161,8 @@ function checkoutDisablesCredentialPersistence(lines, usesLine) {
 
   let withEnd = stepEnd;
   for (let index = withLine + 1; index < stepEnd; index += 1) {
-    const line = lines[index] ?? "";
+    if (inBlock[index]) continue;
+    const line = strippedLines[index] ?? "";
     if (isContentLine(line) && leadingSpaces(line) <= stepChildIndent) {
       withEnd = index;
       break;
@@ -86,7 +170,8 @@ function checkoutDisablesCredentialPersistence(lines, usesLine) {
   }
 
   const withChildIndent = childIndentFor(
-    lines,
+    strippedLines,
+    inBlock,
     withLine + 1,
     withEnd,
     stepChildIndent,
@@ -94,12 +179,16 @@ function checkoutDisablesCredentialPersistence(lines, usesLine) {
   if (withChildIndent === undefined) return false;
 
   for (let index = withLine + 1; index < withEnd; index += 1) {
-    const line = lines[index] ?? "";
-    if (
-      leadingSpaces(line) === withChildIndent &&
-      /^\s*persist-credentials\s*:\s*false\s*(?:#.*)?$/i.test(line)
-    ) {
-      return true;
+    if (inBlock[index]) continue;
+    const line = strippedLines[index] ?? "";
+    if (leadingSpaces(line) !== withChildIndent) continue;
+    const match = line.match(
+      /^\s*(?:persist-credentials|"persist-credentials"|'persist-credentials')\s*:\s*(.+?)\s*$/i,
+    );
+    if (match?.[1] !== undefined) {
+      if (unquoteYamlScalar(match[1]).toLowerCase() === "false") {
+        return true;
+      }
     }
   }
 
@@ -116,19 +205,27 @@ function checkoutDisablesCredentialPersistence(lines, usesLine) {
 export function validateWorkflow(source, file) {
   const errors = [];
   const lines = source.split(/\r?\n/);
+  const inBlock = computeBlockScalarLines(lines);
+  const strippedLines = lines.map((line, index) =>
+    inBlock[index] ? "" : stripInlineYamlComment(line),
+  );
 
-  for (const [index, line] of lines.entries()) {
-    if (/^\s*(?:-\s*)?\{[^#]*\buses\s*:/i.test(line)) {
+  for (const [index, line] of strippedLines.entries()) {
+    if (inBlock[index]) continue;
+
+    if (/^\s*(?:-\s*)?\{.*(?:^|[\s,{])["']?uses["']?\s*:/i.test(line)) {
       errors.push(
         `${file}:${index + 1}: flow-style step mappings with uses are not allowed; use block YAML`,
       );
       continue;
     }
 
-    const uses = line.match(/^\s*(?:-\s*)?uses\s*:\s*([^\s#]+)(?:\s*#.*)?$/);
+    const uses = line.match(
+      /^\s*(?:-\s*)?(?:uses|"uses"|'uses')\s*:\s*(.+?)\s*$/,
+    );
     if (!uses) continue;
 
-    const reference = uses[1];
+    const reference = unquoteYamlScalar(uses[1]);
     const lineNumber = index + 1;
     if (
       !localActionReference.test(reference) &&
@@ -140,7 +237,7 @@ export function validateWorkflow(source, file) {
     }
     if (
       reference.toLowerCase().startsWith("actions/checkout@") &&
-      !checkoutDisablesCredentialPersistence(lines, index)
+      !checkoutDisablesCredentialPersistence(strippedLines, inBlock, index)
     ) {
       errors.push(
         `${file}:${lineNumber}: actions/checkout must set persist-credentials: false`,

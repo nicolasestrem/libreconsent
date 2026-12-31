@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 

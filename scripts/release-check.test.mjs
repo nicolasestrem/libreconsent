@@ -9,7 +9,11 @@ import {
   validateQuickstartVendorAssets,
   validateTarballFiles,
 } from "./release-check.mjs";
-import { RELEASE_VERSION } from "./release-config.mjs";
+import {
+  parseNpmPackResult,
+  parseTrailingJson,
+  RELEASE_VERSION,
+} from "./release-config.mjs";
 
 const releasePackage = {
   directory: "packages/example",
@@ -258,5 +262,109 @@ window.gtag = function () {};
         scripts: { build: "pnpm build && pnpm quickstarts:sync-assets" },
       }),
     ).toEqual(["package build must not synchronize tracked quickstart assets"]);
+  });
+  test("parses trailing JSON payloads while skipping lifecycle noise", () => {
+    expect(parseTrailingJson('{"ok":true}', "pkg")).toEqual({ ok: true });
+    expect(parseTrailingJson("[1,2]", "pkg")).toEqual([1, 2]);
+    expect(
+      parseTrailingJson(
+        [
+          "npm notice run @libreconsent/core@1.1.1 prepack",
+          'CLI Building entry: {"index":"src/index.ts"}',
+          "{",
+          '  "@libreconsent/core": {"name":"@libreconsent/core"}',
+          "}",
+        ].join("\n"),
+        "@libreconsent/core",
+      ),
+    ).toEqual({ "@libreconsent/core": { name: "@libreconsent/core" } });
+
+    for (const bad of [
+      "",
+      "   \n",
+      'warn: {"foo":"bar"}',
+      '{"ok":true}\ntrailing text',
+      "{not json",
+    ]) {
+      expect(() => parseTrailingJson(bad, "pkg")).toThrow(
+        "pkg: npm output did not end with valid JSON",
+      );
+    }
+  });
+
+  test("parses npm <= 11 array and npm >= 12 object-map pack results", () => {
+    const validEntry = (name = "@libreconsent/core") => ({
+      name,
+      version: RELEASE_VERSION,
+      filename: "libreconsent-core-1.1.1.tgz",
+      files: [{ path: "package.json" }],
+    });
+
+    for (const name of ["@libreconsent/core", "unscoped-pkg"]) {
+      const entry = validEntry(name);
+      expect(
+        parseNpmPackResult(JSON.stringify([entry]), name, RELEASE_VERSION),
+      ).toEqual(entry);
+      expect(
+        parseNpmPackResult(
+          JSON.stringify({ [name]: entry }),
+          name,
+          RELEASE_VERSION,
+        ),
+      ).toEqual(entry);
+    }
+
+    expect(
+      parseNpmPackResult(
+        [
+          'CLI Building entry: {"index":"src/index.ts"}',
+          JSON.stringify({ "@libreconsent/core": validEntry() }, null, 2),
+        ].join("\n"),
+        "@libreconsent/core",
+        RELEASE_VERSION,
+      ),
+    ).toEqual(validEntry());
+
+    for (const badShape of [
+      {},
+      { "@libreconsent/core": validEntry(), other: validEntry("other") },
+      { wrong: validEntry() },
+      [],
+      [validEntry(), validEntry()],
+      null,
+      "string",
+      42,
+      validEntry(),
+    ]) {
+      expect(() =>
+        parseNpmPackResult(
+          JSON.stringify(badShape),
+          "@libreconsent/core",
+          RELEASE_VERSION,
+        ),
+      ).toThrow("@libreconsent/core: npm pack did not return one JSON result");
+    }
+
+    for (const badEntry of [
+      { ...validEntry(), name: "@libreconsent/ui" },
+      { ...validEntry(), version: "0.0.0" },
+      { ...validEntry(), filename: "" },
+      { ...validEntry(), filename: "." },
+      { ...validEntry(), filename: ".." },
+      { ...validEntry(), filename: "../x.tgz" },
+      { ...validEntry(), filename: "a/b.tgz" },
+      { ...validEntry(), files: undefined },
+      { ...validEntry(), files: "not-an-array" },
+      { ...validEntry(), files: [null] },
+      { ...validEntry(), files: [{ path: 123 }] },
+    ]) {
+      expect(() =>
+        parseNpmPackResult(
+          JSON.stringify({ "@libreconsent/core": badEntry }),
+          "@libreconsent/core",
+          RELEASE_VERSION,
+        ),
+      ).toThrow("@libreconsent/core: malformed npm pack result");
+    }
   });
 });

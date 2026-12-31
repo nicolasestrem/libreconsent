@@ -103,7 +103,10 @@ with a stable `code` and a precise `path`, for example
   exist in the default dictionary. Secondary locales may be partial and fall
   back to the default locale.
 - `storage` defaults to cookie/localStorage key `libreconsent`, 365 days, and
-  `SameSite=Lax`. `expiresDays` must be from 1 through 395.
+  `SameSite=Lax`. `expiresDays` must be from 1 through 395. `storage.domain`
+  validates RFC 1035/1123 hostnames (optional single leading `.` for multi-label
+  only; rejects `;`, CR/LF, whitespace, control/path chars, `*`, `_`,
+  trailing/double dots, edge hyphens, and non-ASCII Unicode).
 - `blocking` defaults to no fallback nonce and `reloadOnWithdraw: false`. A
   supplied `nonce` must be a non-empty string.
 - `receiptEndpoint` is optional and disabled when omitted. It is the complete
@@ -111,8 +114,9 @@ with a stable `code` and a precise `path`, for example
   are rejected at `receiptEndpoint`.
 - `revision` defaults to `1` and must be a positive integer.
 - `consentMode` defaults to disabled, `denied-everywhere`, a 500 ms wait, and
-  the standard analytics/marketing category mapping. `waitForUpdate` must be a
-  positive integer.
+  the standard analytics/marketing category mapping. `defaults: { deniedRegions }`
+  requires a non-empty unique array of region codes with no extra, symbol, or
+  inherited keys. `waitForUpdate` must be a positive integer.
 - `i18n.default` defaults to `en`, `autoDetect` defaults to `false`, and English
   and French reference dictionaries are exported as `en` and `fr`.
 
@@ -161,15 +165,22 @@ invalidation receives a new UUID.
 No cookie or localStorage value is written before a user decision. The encoded
 first-party cookie is authoritative and localStorage is its mirror/fallback:
 
-- a valid cookie wins and may repair a missing or divergent mirror;
+- a valid cookie wins and may repair a missing or divergent mirror (reconciliation
+  writes run exclusively when `reason === "restored"`, never for expired,
+  lower-revision, or higher-revision stored records, while lapsed records still
+  seed in-memory US implied state per `D-043`);
 - a valid mirror may recover an absent, inaccessible, or corrupt cookie;
 - invalid or unavailable storage never crashes initialization;
-- decision expiry is measured from `updatedAt`;
+- decision expiry is measured from `updatedAt`, and decisions with `updatedAt`
+  more than 24 hours in the future are treated as `expired`;
 - older revisions are inactive and exposed only as sanitized `ready.prefill`;
 - withdrawal persists all optional choices as denied.
 
 Cookies use `Path=/`, the configured domain, expiry, and SameSite value.
-`Secure` is added only when the current page uses HTTPS.
+`Secure` is added only when the current page uses HTTPS. Keep browser cookie
+limits in mind (~4 KB total including `encodeURIComponent` expansion), and note
+that `sameSite: "None"` requires HTTPS (browsers reject `SameSite=None` without
+`Secure`).
 
 `reset()` is a destructive test hook: it invalidates pending initialization,
 removes listeners and stored consent, and releases the singleton.
@@ -214,7 +225,7 @@ The library performs no geo-IP request. On Cloudflare, expose the request
 country through your own same-origin endpoint and opt into that request:
 
 ```ts
-// Cloudflare Worker route: GET /consent-region
+// Cloudflare Worker route: GET /api/region
 export default {
   async fetch(request: Request): Promise<Response> {
     const region =
@@ -232,7 +243,7 @@ export default {
 const consent = init({
   categories,
   resolveRegion: async () => {
-    const response = await fetch("/consent-region", {
+    const response = await fetch("/api/region", {
       credentials: "same-origin",
     });
     if (!response.ok) return null;
@@ -308,8 +319,11 @@ The signal is re-read on **every page load** and the resulting state is never
 persisted, so turning GPC off takes effect immediately. An active stored
 decision takes precedence over the signal: a visitor who explicitly chose on
 your site keeps that choice until it expires or is withdrawn, at which point GPC
-is honored again. The regulatory reasoning, and a conflict-notification nuance
-worth reviewing with counsel if you have substantial California traffic, are in
+is honored again. California `11 CCR § 7025(c)(6)` confirmation (effective
+2026-01-01) is surfaced by `@libreconsent/ui` when `state.gpcApplied === true`;
+12 US states mandate OOPS/UOOM in 2026 (plus LA 2027-01, VT 2028-01), and the
+California Opt Me Out Act (AB 566) takes effect 2027-01-01. The regulatory
+reasoning and the `D-044` legal-counsel review note are in
 [`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/v1.1.1/specs/US_NOTES.md).
 
 ### Do Not Sell or Share
@@ -344,6 +358,8 @@ const adMappings = [
 ];
 
 const applyRdp = (state) => {
+  // Google's gtagjs/reference (2026-11-06 UTC) marks gtag('config') deprecated
+  // in favor of GTM UI / gtag('set'), though existing setups remain functional.
   gtag("config", "AW-CONVERSION_ID", {
     // A fixed mapping is already denied; strings follow their category.
     restricted_data_processing: adMappings.some(
@@ -480,6 +496,16 @@ CSP header and here. The gate element's `nonce` IDL property is read before its
 parsing: reading the attribute alone would silently drop the nonce and the
 re-created script would be refused.
 
+**Trusted Types (`require-trusted-types-for 'script'`, `KG-15`):** core is
+deliberately policy-free (no `trustedTypes.createPolicy()` call). `iframe`
+embeds, placeholders, `data-cmp-*` attributes, and BLK-4 `TrustedScriptURL`
+pass-through work without a policy. Gated script replay (`recreate()`
+`setAttribute("src", ...)` and `execute()` `textContent = ...`) throws
+`TypeError` (silently skipping remaining entries in that batch) unless the host
+supplies an allowlisted `default` policy. Both `data-cmp-src` and a declarative
+script's own `src` are restricted to `http:`/`https:` via `restorableSource()`,
+while non-CMP author attributes are copied verbatim.
+
 ### Placeholders
 
 A blocked embed or placeholder element is hidden with both the `hidden` attribute
@@ -487,13 +513,15 @@ and an inline `display:none`, since `hidden` alone loses to a site stylesheet's
 `display` rule. The element's own inline `display` value is remembered and
 restored when the embed is revealed.
 
-A `<div data-libreconsent-placeholder>` is then inserted immediately before the
-blocked element, holding the `blocked.notice` text and a button labelled
-`blocked.accept`. Clicking the button grants that gate's category — or its
-service, when `data-cmp-service` is present — through `setConsent`, so the embed
-appears and the decision persists like any other. Both keys ship in the EN and
-FR dictionaries, and a supplied value wins over the shipped one like every other
-translation key:
+A `<div data-libreconsent-placeholder role="region" aria-label="…">` is then
+inserted immediately before the blocked element, labelled with `blocked.label`
+(`en`: `"Blocked content"`, `fr`: `"Contenu bloqué"`), holding the
+`blocked.notice` text and a button labelled `blocked.accept`. Clicking the
+button grants that gate's category — or its service, when `data-cmp-service` is
+present — through `setConsent`, so the embed appears, focus moves to the
+revealed element only when focus was inside that placeholder, and the decision
+persists like any other. All three keys ship in the EN and FR dictionaries, and
+a supplied value wins over the shipped one like every other translation key:
 
 ```ts
 const consent = init({
@@ -576,6 +604,8 @@ what a script gate delivers. Keep the head placement described under
 </script>
 <script>
   gtag("js", new Date());
+  // Note: gtagjs/reference (2026-11-06 UTC) marks gtag('config') deprecated in
+  // favor of GTM UI / gtag('set'), though existing setups remain functional.
   gtag("config", "G-XXXX");
 </script>
 <script
@@ -614,7 +644,10 @@ default. Only gates whose replacement actually entered the document during the
 current page view can trigger it, so a page loaded with that consent already
 denied never reloads, and neither does a gate that was queued but stopped, was
 removed from the DOM before its turn, or failed to be re-created. A reload is
-reserved for effects that really exist.
+reserved for effects that really exist. Note that Google's 2026-10-13 Consent
+Mode guide warns that consent updates sent immediately before a reload may be
+aborted during page unload; impact is low because the new denied default applies
+immediately after reload.
 
 ### Gates fail closed
 
@@ -737,6 +770,8 @@ bootstrap command.
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-XXXX"></script>
 <script>
   gtag("js", new Date());
+  // Note: gtagjs/reference (2026-11-06 UTC) marks gtag('config') deprecated in
+  // favor of GTM UI / gtag('set'), though existing setups remain functional.
   gtag("config", "G-XXXX");
 </script>
 ```
@@ -802,17 +837,18 @@ network-silence guarantee comes from gating the tag itself, which
 
 ### Consulted Google documentation
 
-Rechecked 2026-07-29:
+Rechecked 2026-12-31:
 
-- [Set up consent mode on websites](https://developers.google.com/tag-platform/security/guides/consent), updated 2026-05-06.
-- [Google tag API reference](https://developers.google.com/tag-platform/gtagjs/reference), updated 2026-04-17.
-- [GTM consent-template APIs](https://developers.google.com/tag-platform/tag-manager/templates/consent-apis), updated 2026-03-05.
-- [The data layer](https://developers.google.com/tag-platform/tag-manager/datalayer), used to recheck container initialization order.
+- [Set up consent mode on websites](https://developers.google.com/tag-platform/security/guides/consent), updated 2026-10-13 UTC.
+- [Google tag API reference](https://developers.google.com/tag-platform/gtagjs/reference), updated 2026-11-06 UTC (notes `gtag('config')` deprecation; still functional).
+- [GTM consent-template APIs](https://developers.google.com/tag-platform/tag-manager/templates/consent-apis), updated 2026-07-30 UTC.
+- [The data layer](https://developers.google.com/tag-platform/tag-manager/datalayer), updated 2026-11-06 UTC.
+- [GA4 Google Signals decoupling](https://support.google.com/analytics/answer/17016975?hl=en), 2026-06-15.
 - [Google consent management requirements for AdSense publishers](https://support.google.com/adsense/answer/13554116?hl=en), used to keep the bridge boundary explicit.
 - [How the Google CMP works](https://support.google.com/adsense/answer/16918505?hl=en), used to recheck Google Privacy & messaging scope.
 
-Consulted for the US module (US-4) on 2026-07-27. The spec's original start URL,
-`support.google.com/adsense/answer/9561024`, returns HTTP 404; these are the
+Consulted for the US module (US-4) on 2026-07-27 and rechecked 2026-12-31. The spec's original start URL,
+`support.google.com/adsense/answer/9561024`, still returns HTTP 404; these are the
 live replacements. Full notes are in
 [`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/v1.1.1/specs/US_NOTES.md).
 
@@ -820,13 +856,13 @@ live replacements. Full notes are in
 - [Disable the collection of personalized advertising data](https://support.google.com/google-ads/answer/9606827).
 - [Helping publishers comply with U.S. states privacy laws](https://support.google.com/admanager/answer/9561023).
 - [Restricted data processing settings in Google's publisher ad tags](https://support.google.com/adsense/answer/9598414).
-- [Global Privacy Control](https://w3c.github.io/gpc/), W3C Editor's Draft, 11 June 2026.
+- [Global Privacy Control](https://www.w3.org/TR/gpc/), W3C Working Draft, 24 September 2026.
 
 ## Public API
 
 The package root exports `init`, `ConsentError`, the EN/FR dictionaries, and
 TSDoc-documented configuration, normalized configuration, state, selection,
-event, error-code, and cookie-row types. Imports from internal source files are
+event, error-code, `BlocklistEntry`, and cookie-row types. Imports from internal source files are
 not public API.
 
 ## Guarantees and boundaries
@@ -836,7 +872,8 @@ not public API.
 - Nothing is written to cookie or localStorage before a user decision.
 - Declarative gates are the guaranteed blocking path; blocklist interception is
   best-effort.
-- ESM and TypeScript consumers import only from `@libreconsent/core`. Deep
+- ESM and TypeScript consumers import only from `@libreconsent/core` (with
+  `"sideEffects": ["./dist/head-snippet.js", "./dist/head-snippet.global.js"]`). Deep
   imports are unsupported and blocked by the export map. Self-hosted browsers
   copy `dist/index.global.js` (`LibreConsentCore`) and the synchronous
   `dist/head-snippet.global.js` artifact to their own origin.

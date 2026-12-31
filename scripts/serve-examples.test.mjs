@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: MIT
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 
 function randomPort() {
@@ -199,6 +203,28 @@ describe("example fixture server", () => {
       );
     } finally {
       await stopServer(server);
+    }
+  });
+
+  test("preserves dollar replacement sequences in injected head snippet", async () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), "libreconsent-head-"));
+    const snippetPath = path.join(sandbox, "head-snippet.global.js");
+    const snippet = 'window.__tokens = "$& $` $\' $$";';
+    writeFileSync(snippetPath, snippet);
+    const port = randomPort();
+    const server = await startServer(port, {
+      LIBRECONSENT_HEAD_SNIPPET_PATH: snippetPath,
+    });
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/basic-site/`);
+      expect(response.status).toBe(200);
+      await expect(response.text()).resolves.toContain(
+        `<script data-libreconsent-head-artifact>${snippet}</script>`,
+      );
+    } finally {
+      await stopServer(server);
+      rmSync(sandbox, { force: true, recursive: true });
     }
   });
 });

@@ -14,24 +14,21 @@ this record will go stale; re-run it before changing US behavior.
 
 ## 2. Sources consulted
 
-All retrieved 2026-07-27.
+Originally retrieved 2026-07-27; refreshed 2026-12-31 (live Google doc fetches + W3C/CPPA/CO AG public sources).
 
 | Document title | URL | What it establishes |
 |---|---|---|
-| Set up consent mode on websites (page states "Last updated 2026-05-06 UTC") | https://developers.google.com/tag-platform/security/guides/consent | The four v2 signals and their semantics; `ads_data_redaction` and `url_passthrough` as `gtag('set', ...)` settings; region-specific defaults with most-specific-region precedence |
+| Set up consent mode on websites (page states "Last updated 2026-10-13 UTC") | https://developers.google.com/tag-platform/security/guides/consent | The four v2 signals and their semantics; `ads_data_redaction` and `url_passthrough` as `gtag('set', ...)` settings; region-specific defaults with most-specific-region precedence; notes consent updates immediately before reload may abort on unload |
 | Helping advertisers comply with the U.S. states' privacy laws in Google Ads | https://support.google.com/google-ads/answer/9614122 | What RDP is and which products need action to enable it; that Google receives GPC directly and triggers RDP itself in applicable states; that sending an RDP parameter on GPC is a partner option, not a requirement |
-| Disable the collection of personalized advertising data | https://support.google.com/google-ads/answer/9606827 | The advertiser-side RDP controls: the `restricted_data_processing` parameter on `gtag('config', ...)`, the Audience Manager checkbox, the Tag Manager field, and `rdp=1` for server-to-server requests |
-| Helping publishers comply with U.S. states privacy laws (Ad Manager) | https://support.google.com/admanager/answer/9561023 | Publisher-side RDP: enabled through a CMP passing IAB GPP/US Privacy strings, or per-request through publisher ad tags |
-| Restricted data processing settings in Google's publisher ad tags | https://support.google.com/adsense/answer/9598414 | The publisher-side per-request RDP APIs: `googletag.pubads().setPrivacySettings({'restrictDataProcessing': true})`, `data-restrict-data-processing="1"`, and the `&rdp=1` request parameter |
-| Global Privacy Control (GPC), W3C Editor's Draft, 11 June 2026, W3C Privacy Working Group | https://w3c.github.io/gpc/ | `navigator.globalPrivacyControl` as a readonly boolean; the `Sec-GPC: 1` header; per-navigation caching; the signal's intended legal meaning and its interaction with choices made directly with the publisher |
-| Cal. Code Regs. tit. 11, § 7025 — Opt-Out Preference Signals | https://www.law.cornell.edu/regulations/california/11-CCR-7025 | That a conforming signal must be treated as a valid opt-out of sale/sharing, and the conditions under which a business may act on a consumer's contrary consent |
+| Disable the collection of personalized advertising data | https://support.google.com/google-ads/answer/9606827 | The advertiser-side RDP controls: the `restricted_data_processing` parameter on `gtag('config', ...)` (note `gtagjs/reference` 2026-11-06 UTC marks `gtag('config')` deprecated, still functional), the **Tools → Data manager → Consent settings → Restricted data processing → "Turn on restricted data processing"** setting, the Tag Manager field, and `rdp=1` for server-to-server requests |
+| Helping publishers comply with U.S. states privacy laws (Ad Manager) | https://support.google.com/admanager/answer/9561023 | Publisher-side RDP: enabled through a CMP passing IAB GPP/US Privacy strings, or per-request through publisher ad tags (see also `https://support.google.com/admanager/answer/14117049`: GPP National v2 supported since Sep 2025; accepts US National, CA, CO, CT, FL, VA; rejects GPP v1.0, CA TCF, UT, EU TCF-in-GPP; USP deprecated Jan 2024 but still read) |
+| Restricted data processing settings in Google's publisher ad tags | https://support.google.com/adsense/answer/9598414 | The publisher-side per-request RDP APIs: `googletag.pubads().setPrivacySettings({'restrictDataProcessing': true})`, `data-restrict-data-processing="1"`, and the `&rdp=1` request parameter (also note `TFUA`/`TFCD` deprecated in favor of **`TFAT`** — Tag for age treatment: `CHILD=1`, `TEEN=2`, `UNSPECIFIED=0` — out of scope) |
+| Global Privacy Control (GPC), W3C Working Draft, 24 September 2026, W3C Privacy Working Group | https://www.w3.org/TR/gpc/ | `navigator.globalPrivacyControl` as a readonly boolean; the `Sec-GPC: 1` header; per-navigation caching; WebDriver `Set Global Privacy Control` command (§ 8.1); the signal's intended legal meaning and interaction with choices made directly with the publisher (`https://www.w3.org/TR/2026/WD-gpc-20260924/`) |
+| Cal. Code Regs. tit. 11, § 7025 — Opt-Out Preference Signals | https://www.law.cornell.edu/regulations/california/11-CCR-7025 | That a conforming signal must be treated as a valid opt-out of sale/sharing, the `§ 7025(c)(6)` confirmation requirement (effective 2026-01-01), and the `§ 7025(c)(3)` conflict-override conditions |
 | Universal Opt-Out and the Colorado Privacy Act (Colorado Department of Law) | https://coag.gov/opt-out/ | That GPC is the only UOOM the Department currently recognizes, and that recognition has been mandatory for in-scope controllers since 1 July 2024 |
-| _(start URL from the spec, could not be retrieved)_ | https://support.google.com/adsense/answer/9561024 | **Returns HTTP 404, "this page can't be found."** The AdSense/Ad Manager US-states guidance now lives at the Ad Manager and AdSense URLs cited above; the spec's start URL should be updated |
+| _(start URL from the spec, could not be retrieved)_ | https://support.google.com/adsense/answer/9561024 | **Still returns HTTP 404 on 2026-12-31.** Spec `US-4` already points to the live Ad Manager and Google Ads URLs cited above |
 
-The GPC specification has also moved. `https://globalprivacycontrol.github.io/gpc-spec/` is a
-dead GitHub Pages host; `https://privacycg.github.io/gpc-spec/` (the URL the Colorado AG still
-links) redirects to `https://w3c.github.io/gpc/`, which is the current editor's draft and the
-URL recorded above.
+The GPC specification moved from `https://globalprivacycontrol.github.io/gpc-spec/` and `https://privacycg.github.io/gpc-spec/` to the W3C Working Draft at `https://www.w3.org/TR/gpc/` (24 September 2026; still Working Draft).
 
 ## 3. Google restricted data processing (RDP)
 
@@ -43,10 +40,9 @@ products run under RDP unconditionally; others require the site owner to switch 
 
 Where action is required, every documented mechanism sits outside a consent library's reach:
 
-- **Account level** — a checkbox in Google Ads Audience Manager that enables RDP for all users
-  in applicable US states, and equivalent settings in Ad Manager and AdSense.
+- **Account level** — Google Ads **Tools → Data manager → Consent settings → Restricted data processing → "Turn on restricted data processing"** for applicable US states, and equivalent settings in Ad Manager and AdSense.
 - **Tag configuration level** — the `restricted_data_processing` parameter on the Google Ads
-  tag's `gtag('config', 'TAG_ID', { 'restricted_data_processing': true })` call, or the
+  tag's `gtag('config', 'TAG_ID', { 'restricted_data_processing': true })` call (note Google's `gtagjs/reference`, updated 2026-11-06 UTC, marks `gtag('config')` deprecated though still functional), or the
   "Enable Restricted Data Processing" field on the Google Ads tags in Tag Manager.
 - **Ad request level (publishers)** — `googletag.pubads().setPrivacySettings(...)`, the
   `data-restrict-data-processing` attribute on an AdSense/Ad Exchange `<ins>` slot, or `rdp=1`
@@ -121,6 +117,13 @@ user decision made with this site. Because the browser re-asserts the signal on 
 navigation and the specification caches it per navigation, re-deriving per load is the
 behavior that matches the signal, not a shortcut.
 
+**California `11 CCR § 7025(c)(6)` confirmation (effective 2026-01-01):** Businesses must
+provide a means to confirm whether an OOPS (such as GPC) was processed. As of M3 (`D-068`),
+`@libreconsent/ui` surfaces `ui.optOut.gpcHonored` (`<p class="lc-status" role="status">`) in
+the opt-out dialog and `data-lc-gpc="honored"` plus the `ui.settings.gpcHonored` `aria-label`
+suffix on the persistent settings button while `state.gpcApplied === true`, with exact
+`uiEn`/`uiFr` key parity (G-5).
+
 ## 6. GPC versus a stored explicit decision
 
 **The rule we implement: an active stored decision wins; GPC applies only when no active stored
@@ -151,6 +154,13 @@ not do this, because absence of GPC produces no state change at all, only the im
 that US opt-out regions already carry. Both points are the kind of conflict handling the GPC
 specification asks publishers to disclose, so they belong in user-facing docs, not only here.
 
+**CPPA August 2026 guidance update:** CPPA's August 2026 board memo (`20260806_07_02.pdf`)
+reinforces `§§ 7025(c)(3), 7026(f)(2)`: *"where an OOPS conflicts with the consumer's
+business-specific settings regarding sale or sharing, the business must comply with the OOPS.
+The business may also let the consumer know about the conflict and provide an opportunity to
+consent ... under § 7004."* **`D-044` remains unchanged pending owner legal-counsel review**;
+CPPA Nov/Dec 2026 rulemaking (`20261105_06_09.pdf`) also covers OOPS timing/metrics.
+
 ## 7. Region model
 
 `usPrivacy.regions` defaults to `["US"]`. Matching is prefix-aware on the ISO 3166-2 style codes
@@ -166,7 +176,8 @@ does not receive the US implied grant.
 
 ## 8. Testing caveat
 
-Playwright 1.62 has no native GPC browser-context option. Our E2E coverage simulates the signal
+Playwright 1.65.2 (no native GPC browser-context option noted across 1.62–1.64+ release-note
+search snippets; caveat remains in force). Our E2E coverage simulates the signal
 two ways at once: `extraHTTPHeaders` sets `Sec-GPC: 1` on requests, and an init script defines
 `navigator.globalPrivacyControl` as `true` before page scripts run. This exercises our detection
 and the resulting consent-mode updates, but it does not exercise a real GPC-enabled browser
@@ -177,18 +188,22 @@ with a genuine GPC browser or extension is therefore not verified in CI.
 
 Feed for KG-8 (US state privacy laws are a moving target):
 
-- **Google's start URL for AdSense US-states guidance 404s.** The spec's US-4 pointer
-  (`adsense/answer/9561024`) is dead; update it to the Ad Manager and AdSense pages cited above.
+- **Google's start URL for AdSense US-states guidance 404s.** `adsense/answer/9561024` still
+  returns HTTP 404 on 2026-12-31; spec `US-4` already points to the live Ad Manager and Google
+  Ads pages cited above.
 - **RDP as an opt-in integration.** If site owners ask for it, the smallest honest addition is
   documentation showing how to set `restricted_data_processing` or `restrictDataProcessing` from
   a `change` listener. Adding it to core would put libreconsent in the position of deciding the
   site owner's contractual posture with Google.
 - **IAB GPP / US Privacy strings are out of scope.** Google reads them for publisher-side RDP,
-  and the IAB deprecated the US Privacy string in January 2024 in favor of GPP. libreconsent
-  emits neither. Sites that need Ad Manager to see a US opt-out through a string, rather than
-  through Google's direct GPC handling, need something else in front of their ad tags.
-- **The § 7025(c)(3) conflict-notification question in section 6** deserves review by counsel
-  for any site with substantial California traffic, and may argue for a UI affordance that
-  surfaces the conflict.
-- **Recognized UOOM lists change.** Colorado recognizes only GPC today and updates its list
-  periodically; other states may designate additional mechanisms. Re-check before widening.
+  and the IAB deprecated the US Privacy string in January 2024 in favor of GPP (National v2
+  supported by Ad Manager since Sep 2025). libreconsent emits neither. Sites that need Ad Manager
+  to see a US opt-out through a string, rather than through Google's direct GPC handling, need
+  something else in front of their ad tags.
+- **The § 7025(c)(3) conflict-notification question in section 6** remains open for owner
+  legal-counsel review (`D-044`), reinforced by the CPPA Aug 2026 memo.
+- **Recognized UOOM lists and state coverage change.** As of 2026-12-31, **12 states** mandate
+  OOPS/UOOM in 2026 (CA, CO, CT, DE, MD, MN, MT, NE, NH, NJ, OR, TX), **Louisiana** takes effect
+  2027-01, and **Vermont** takes effect 2028-01. **California Opt Me Out Act (AB 566, Civil Code
+  § 1798.136)** takes effect **2027-01-01** (browser-level OOPS mandates). 2026 enforcement
+  actions (Disney, FedEx, Polaris) are noted strictly as engineering context, not legal advice.

@@ -145,6 +145,14 @@ button {
     box-shadow 0.12s ease;
 }
 
+select {
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+  color: var(--studio-fg);
+}
+
 button:hover {
   border-color: var(--studio-accent);
 }
@@ -159,6 +167,16 @@ input:focus-visible,
 select:focus-visible {
   outline: 3px solid var(--studio-accent);
   outline-offset: 2px;
+}
+
+.btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.btn-stack button {
+  inline-size: 100%;
 }
 
 /* ---- Presets ----------------------------------------------------------- */
@@ -358,14 +376,6 @@ input[type="range"] {
   accent-color: var(--studio-accent);
 }
 
-select {
-  padding: 0.35rem 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--studio-border);
-  background: var(--studio-surface);
-  color: var(--studio-fg);
-}
-
 /* ---- Contrast ---------------------------------------------------------- */
 
 .contrast-list {
@@ -443,16 +453,6 @@ select {
 .copy-btn[data-copied="true"] {
   border-color: var(--studio-pass);
   color: var(--studio-pass);
-}
-
-.btn-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.btn-stack button {
-  inline-size: 100%;
 }
 
 /* ---- Stage ------------------------------------------------------------- */

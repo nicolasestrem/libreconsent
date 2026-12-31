@@ -15,26 +15,13 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { npmInvocation } from "./npm-invocation.mjs";
 import {
+  isPlainObject,
+  parseTrailingJson,
   RELEASE_VERSION,
   releasePackages,
   repositoryRoot,
   sorted,
 } from "./release-config.mjs";
-
-function parseTrailingJson(output, packageName) {
-  for (let index = 0; index < output.length; index += 1) {
-    const character = output[index];
-    if (character !== "[" && character !== "{") {
-      continue;
-    }
-    try {
-      return JSON.parse(output.slice(index));
-    } catch {
-      // Lifecycle scripts may write progress before npm's final JSON payload.
-    }
-  }
-  throw new Error(`${packageName}: npm publish output was not JSON`);
-}
 
 for (const releasePackage of releasePackages) {
   const packageRoot = path.join(repositoryRoot, releasePackage.directory);
@@ -51,8 +38,22 @@ for (const releasePackage of releasePackages) {
     maxBuffer: 20 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const parsed = parseTrailingJson(output, releasePackage.name);
-  const result = parsed[releasePackage.name] ?? parsed;
+  const parsed = parseTrailingJson(
+    output,
+    releasePackage.name,
+    "npm publish output was not JSON",
+  );
+  const result =
+    isPlainObject(parsed) &&
+    Object.hasOwn(parsed, releasePackage.name) &&
+    isPlainObject(parsed[releasePackage.name])
+      ? parsed[releasePackage.name]
+      : parsed;
+  if (!isPlainObject(result)) {
+    throw new Error(
+      `${releasePackage.name}: npm publish dry-run JSON was incomplete or inconsistent`,
+    );
+  }
   const actualFiles = Array.isArray(result.files)
     ? sorted(result.files.map((file) => file.path))
     : [];

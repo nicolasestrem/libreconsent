@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,6 +82,91 @@ describe("workflow supply-chain guardrails", () => {
       ),
     ).toEqual([
       ".github/workflows/nested-credentials.yml:4: actions/checkout must set persist-credentials: false",
+    ]);
+  });
+
+  test("handles quoted keys/values, YAML inline comments, flow mappings, block scalars, and with-before-uses", () => {
+    const sha = "11d5960a326750d5838078e36cf38b85af677262";
+    expect(
+      validateWorkflow(
+        [
+          "steps:",
+          `  - uses: "actions/checkout@${sha}" # pinned double-quoted`,
+          '    "with":',
+          '      persist-credentials: "false" # disable token',
+          `  - 'uses': 'actions/checkout@${sha}' # pinned single-quoted`,
+          "    with:",
+          "      'persist-credentials': 'false'",
+          "  - name: Checkout with inputs first",
+          "    with:",
+          "      persist-credentials: false",
+          `    uses: actions/checkout@${sha}`,
+          "  - { name: ok } # uses: actions/checkout@v4",
+          "  - run: |",
+          "      uses: actions/checkout@v4",
+          "      echo done",
+        ].join("\n"),
+        ".github/workflows/valid-edge.yml",
+      ),
+    ).toEqual([]);
+
+    expect(
+      validateWorkflow(
+        [
+          "steps:",
+          `  - uses: "actions/checkout@${sha}"`,
+          "    with:",
+          "      persist-credentials: false#no-space",
+        ].join("\n"),
+        ".github/workflows/no-space-cred.yml",
+      ),
+    ).toEqual([
+      ".github/workflows/no-space-cred.yml:2: actions/checkout must set persist-credentials: false",
+    ]);
+
+    expect(
+      validateWorkflow(
+        [
+          "steps:",
+          `  - uses: actions/checkout@${sha}#v4`,
+          "    with:",
+          "      persist-credentials: false",
+        ].join("\n"),
+        ".github/workflows/no-space-sha.yml",
+      ),
+    ).toEqual([
+      `.github/workflows/no-space-sha.yml:2: remote action must use a full 40-character commit SHA: actions/checkout@${sha}#v4`,
+    ]);
+
+    expect(
+      validateWorkflow(
+        ["steps:", '  - { name: "step #1", uses: actions/checkout@v4 }'].join(
+          "\n",
+        ),
+        ".github/workflows/flow-hash.yml",
+      ),
+    ).toEqual([
+      ".github/workflows/flow-hash.yml:2: flow-style step mappings with uses are not allowed; use block YAML",
+    ]);
+
+    expect(
+      validateWorkflow(
+        ["steps:", '  - "uses": actions/checkout@v4'].join("\n"),
+        ".github/workflows/quoted-key.yml",
+      ),
+    ).toEqual([
+      ".github/workflows/quoted-key.yml:2: remote action must use a full 40-character commit SHA: actions/checkout@v4",
+      ".github/workflows/quoted-key.yml:2: actions/checkout must set persist-credentials: false",
+    ]);
+
+    expect(
+      validateWorkflow(
+        ["steps:", '  - uses: "actions/checkout@v4"'].join("\n"),
+        ".github/workflows/quoted-mutable.yml",
+      ),
+    ).toEqual([
+      ".github/workflows/quoted-mutable.yml:2: remote action must use a full 40-character commit SHA: actions/checkout@v4",
+      ".github/workflows/quoted-mutable.yml:2: actions/checkout must set persist-credentials: false",
     ]);
   });
 

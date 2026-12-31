@@ -86,7 +86,7 @@ export function syncQuickstartHeadArtifacts(root = repositoryRoot) {
     }
     writeFileSync(
       quickstartPath,
-      html.replace(embeddedArtifactPattern, replacement),
+      html.replace(embeddedArtifactPattern, () => replacement),
     );
   }
 }

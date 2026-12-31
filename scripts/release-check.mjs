@@ -10,6 +10,7 @@ import vm from "node:vm";
 import { npmInvocation } from "./npm-invocation.mjs";
 import { quickstartAssetPairs } from "./quickstart-assets.mjs";
 import {
+  parseNpmPackResult,
   RELEASE_VERSION,
   releasePackages,
   repositoryRoot,
@@ -55,21 +56,6 @@ function run(command, args, options = {}) {
 function runNpm(args, options = {}) {
   const invocation = npmInvocation(args);
   return run(invocation.command, invocation.args, options);
-}
-
-function parseTrailingJson(output, label) {
-  for (let index = 0; index < output.length; index += 1) {
-    const character = output[index];
-    if (character !== "[" && character !== "{") {
-      continue;
-    }
-    try {
-      return JSON.parse(output.slice(index));
-    } catch {
-      // Lifecycle scripts may write progress before npm's final JSON payload.
-    }
-  }
-  fail(`${label}: npm output did not end with valid JSON`);
 }
 
 export function validateManifest(manifest, releasePackage) {
@@ -353,19 +339,11 @@ function packPackages(tempRoot) {
     const output = runNpm(["pack", "--json", "--pack-destination", tempRoot], {
       cwd: packageRoot,
     });
-    const result = parseTrailingJson(output, releasePackage.name);
-    if (!Array.isArray(result) || result.length !== 1) {
-      fail(`${releasePackage.name}: npm pack did not return one JSON result`);
-    }
-    const pack = result[0];
-    if (
-      pack.name !== releasePackage.name ||
-      pack.version !== RELEASE_VERSION ||
-      typeof pack.filename !== "string" ||
-      !Array.isArray(pack.files)
-    ) {
-      fail(`${releasePackage.name}: malformed npm pack result`);
-    }
+    const pack = parseNpmPackResult(
+      output,
+      releasePackage.name,
+      RELEASE_VERSION,
+    );
     const fileErrors = validateTarballFiles(
       pack.files.map((file) => file.path),
       releasePackage.files,

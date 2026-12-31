@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { expect, type Page, test } from "@playwright/test";
 
 interface ConsentSnapshot {

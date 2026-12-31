@@ -59,7 +59,7 @@ interface BridgeConfig {
 
 | Option | Default | Behavior |
 |---|---|---|
-| `timeoutMs` | `3000` | Positive integer absolute deadline, in milliseconds, for discovering `window.__tcfapi` and receiving successful listener-registration confirmation. |
+| `timeoutMs` | `3000` | Integer from `1` to `2147483647` (max 32-bit signed timer value), in milliseconds, for discovering `window.__tcfapi` and receiving successful listener-registration confirmation. Explicit `null` is rejected synchronously with `TypeError` at `timeoutMs`. |
 | `purposeMapping` | `DEFAULT_PURPOSE_MAPPING` | Complete replacement mapping from category IDs to TCF purposes. It is not merged with the defaults. |
 | `fallback` | none | Factory invoked only after the discovery deadline. It returns a structural read/events API compatible with the core `ConsentApi`. |
 
@@ -67,9 +67,11 @@ Invalid configuration throws synchronously. `necessary` is always granted and
 cannot be remapped.
 
 Repeated initialization with the same normalized timeout, mapping, and fallback
-factory identity returns the same bridge singleton. A material mismatch throws
-synchronously. Call `reset()` before intentionally replacing bridge
-configuration.
+factory identity returns the same bridge singleton. `purposeMapping` keys and
+state fingerprints (`categories` / `services`) are ordered in deterministic
+UTF-16 code-unit order (without `localeCompare`, matching `@libreconsent/core`).
+A material mismatch throws synchronously. Call `reset()` before intentionally
+replacing bridge configuration.
 
 ## Default purpose mapping
 
@@ -237,15 +239,17 @@ EEA, UK, and Switzerland. This read-only adapter neither replaces that CMP nor
 makes libreconsent certified.
 
 Listener registration and removal follow the current official
-[IAB CMP API v2 specification](https://github.com/InteractiveAdvertisingBureau/GDPR-Transparency-and-Consent-Framework/blob/master/TCFv2/IAB%20Tech%20Lab%20-%20CMP%20API%20v2.md).
+[IAB CMP API v2 specification](https://github.com/InteractiveAdvertisingBureau/GDPR-Transparency-and-Consent-Framework/blob/master/TCFv2/IAB%20Tech%20Lab%20-%20CMP%20API%20v2.md)
+*(header still reads `Final v.2.2 May 2023` in search index as of 2026-12-31)*.
 
 ## Guarantees and boundaries
 
 - MIT-licensed, with no third-party runtime dependencies, telemetry, storage,
   DOM output, or network activity of its own.
-- ESM and TypeScript consumers import only from `@libreconsent/bridge`. Deep
-  imports are unsupported and blocked by the export map. Self-hosted browsers
-  copy `dist/index.global.js` and use `LibreConsentBridge`.
+- ESM and TypeScript consumers import only from `@libreconsent/bridge`
+  (`"sideEffects": false`). Deep imports are unsupported and blocked by the
+  export map. Self-hosted browsers copy `dist/index.global.js` and use
+  `LibreConsentBridge`.
 - Browser support targets the last two evergreen Chrome/Edge/Firefox releases
   and Safari 15.4+. Only Chromium is automated until real adoption warrants
   cross-browser coverage.
