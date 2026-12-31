@@ -134,7 +134,10 @@ function validatePayload(value: unknown): ReceiptPayload | undefined {
   ) {
     return undefined;
   }
-  return value as unknown as ReceiptPayload;
+  return {
+    ...(value as unknown as ReceiptPayload),
+    consentId: value.consentId.toLowerCase(),
+  };
 }
 
 function parseContentLength(header: string | null): number | undefined {
@@ -332,6 +335,7 @@ async function handleGet(
   if (!UUID_V4.test(consentId)) {
     return errorResponse(400, "Consent ID must be a UUIDv4.");
   }
+  consentId = consentId.toLowerCase();
   const result = await env.DB.prepare(
     `SELECT consent_id, host, revision, categories, ts, action, received_at
        FROM consent_receipts

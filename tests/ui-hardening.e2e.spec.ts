@@ -271,7 +271,7 @@ test("box layout fits 320x568 and long floating button label truncates with elli
 
     const bannerBox = await banner.boundingBox();
     expect(bannerBox).not.toBeNull();
-    expect(bannerBox?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect(bannerBox?.x ?? -1).toBeGreaterThanOrEqual(16);
     expect(bannerBox?.y ?? -1).toBeGreaterThanOrEqual(0);
     expect((bannerBox?.x ?? 0) + (bannerBox?.width ?? 0)).toBeLessThanOrEqual(
       304,
@@ -288,8 +288,10 @@ test("box layout fits 320x568 and long floating button label truncates with elli
         .locator(`[data-lc-action="${action}"]`)
         .boundingBox();
       expect(btnBox).not.toBeNull();
-      expect(btnBox?.x ?? -1).toBeGreaterThanOrEqual(0);
-      expect((btnBox?.x ?? 0) + (btnBox?.width ?? 0)).toBeLessThanOrEqual(320);
+      expect(btnBox?.x ?? -1).toBeGreaterThanOrEqual(bannerBox?.x ?? 0);
+      expect((btnBox?.x ?? 0) + (btnBox?.width ?? 0)).toBeLessThanOrEqual(
+        (bannerBox?.x ?? 0) + (bannerBox?.width ?? 0),
+      );
     }
 
     await banner.locator('[data-lc-action="accept"]').click();
@@ -471,30 +473,68 @@ test("short viewports keep box, modal banner, and preferences scrollable with re
   expect(safeAreaReport.boxRule).toMatch(
     /max-block-size:[^;]*safe-area-inset-bottom/,
   );
-  expect(safeAreaReport.overlayRule).toContain("safe-area-inset-top");
-  expect(safeAreaReport.overlayRule).toContain("safe-area-inset-right");
-  expect(safeAreaReport.overlayRule).toContain("safe-area-inset-bottom");
-  expect(safeAreaReport.overlayRule).toContain("safe-area-inset-left");
-  expect(safeAreaReport.fabRule).toContain("safe-area-inset-bottom");
-  expect(safeAreaReport.fabRule).toContain("safe-area-inset-left");
-  expect(safeAreaReport.fabRule).toContain("safe-area-inset-right");
-  expect(safeAreaReport.fabEndRule).toContain("safe-area-inset-left");
-  expect(safeAreaReport.fabEndRule).toContain("safe-area-inset-right");
-  expect(safeAreaReport.fabLabelRule).toContain("safe-area-inset-left");
-  expect(safeAreaReport.fabLabelRule).toContain("safe-area-inset-right");
+  expect(safeAreaReport.overlayRule).toMatch(
+    /padding(?:-top)?:[^;]*safe-area-inset-top/,
+  );
+  expect(safeAreaReport.overlayRule).toMatch(
+    /padding(?:-right)?:[^;]*safe-area-inset-right/,
+  );
+  expect(safeAreaReport.overlayRule).toMatch(
+    /padding(?:-bottom)?:[^;]*safe-area-inset-bottom/,
+  );
+  expect(safeAreaReport.overlayRule).toMatch(
+    /padding(?:-left)?:[^;]*safe-area-inset-left/,
+  );
+  expect(safeAreaReport.fabRule).toMatch(
+    /inset-block-end:[^;]*safe-area-inset-bottom/,
+  );
+  expect(safeAreaReport.fabRule).toMatch(
+    /inset-inline-start:[^;]*safe-area-inset-left/,
+  );
+  expect(safeAreaReport.fabRule).toMatch(
+    /inset-inline-start:[^;]*safe-area-inset-right/,
+  );
+  expect(safeAreaReport.fabEndRule).toMatch(
+    /inset-inline-end:[^;]*safe-area-inset-left/,
+  );
+  expect(safeAreaReport.fabEndRule).toMatch(
+    /inset-inline-end:[^;]*safe-area-inset-right/,
+  );
+  expect(safeAreaReport.fabLabelRule).toMatch(
+    /max-inline-size:[^;]*safe-area-inset-left/,
+  );
+  expect(safeAreaReport.fabLabelRule).toMatch(
+    /max-inline-size:[^;]*safe-area-inset-right/,
+  );
   expect(safeAreaReport.barPaddingBottom).toBeGreaterThanOrEqual(16);
 
-  // Verify FAB computed insets resolve to concrete >= 16px lengths.
+  // Verify FAB computed insets resolve to concrete >= 16px lengths for both corners.
   await page.locator('[data-lc-action="accept"]').click();
-  const fabInsets = await page.locator(".lc-fab").evaluate((el) => {
+  const fabInsetsStart = await page.locator(".lc-fab").evaluate((el) => {
     const s = getComputedStyle(el);
     return {
       bottom: Number.parseFloat(s.insetBlockEnd),
       start: Number.parseFloat(s.insetInlineStart),
     };
   });
-  expect(fabInsets.bottom).toBeGreaterThanOrEqual(16);
-  expect(fabInsets.start).toBeGreaterThanOrEqual(16);
+  expect(fabInsetsStart.bottom).toBeGreaterThanOrEqual(16);
+  expect(fabInsetsStart.start).toBeGreaterThanOrEqual(16);
+
+  await page.context().clearCookies();
+  await page.evaluate(() => localStorage.clear());
+  await mountSyntheticPage(page, "safe-area-check-end", {
+    options: { layout: "bar-bottom", floatingButtonPosition: "bottom-end" },
+  });
+  await page.locator('[data-lc-action="accept"]').click();
+  const fabInsetsEnd = await page.locator(".lc-fab").evaluate((el) => {
+    const s = getComputedStyle(el);
+    return {
+      bottom: Number.parseFloat(s.insetBlockEnd),
+      end: Number.parseFloat(s.insetInlineEnd),
+    };
+  });
+  expect(fabInsetsEnd.bottom).toBeGreaterThanOrEqual(16);
+  expect(fabInsetsEnd.end).toBeGreaterThanOrEqual(16);
 });
 
 test("hostile host typography is reset while dir=rtl is preserved (UI-6, UI-8)", async ({

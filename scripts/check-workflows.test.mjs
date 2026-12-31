@@ -271,6 +271,64 @@ describe("workflow supply-chain guardrails", () => {
     }
   });
 
+  test("decodes or rejects double-quoted YAML escapes in uses values", () => {
+    const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+    const cases = [
+      {
+        file: ".github/workflows/unicode-escape-checkout.yml",
+        lines: [
+          "jobs:",
+          "  a:",
+          "    steps:",
+          `      - uses: "\\u0061ctions/checkout@${sha}"`,
+        ],
+        expected: [
+          ".github/workflows/unicode-escape-checkout.yml:4: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/hex-escape-checkout.yml",
+        lines: ["steps:", `  - uses: "\\x61ctions/checkout@${sha}"`],
+        expected: [
+          ".github/workflows/hex-escape-checkout.yml:2: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/unicode8-escape-checkout.yml",
+        lines: ["steps:", `  - uses: "\\U00000061ctions/checkout@${sha}"`],
+        expected: [
+          ".github/workflows/unicode8-escape-checkout.yml:2: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/unicode-escape-tag.yml",
+        lines: ["steps:", '  - uses: "\\u0061ctions/checkout@v4"'],
+        expected: [
+          ".github/workflows/unicode-escape-tag.yml:2: remote action must use a full 40-character commit SHA: actions/checkout@v4",
+          ".github/workflows/unicode-escape-tag.yml:2: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/invalid-escape.yml",
+        lines: ["steps:", `  - uses: "\\tactions/checkout@${sha}"`],
+        expected: [
+          `.github/workflows/invalid-escape.yml:2: remote action must use a full 40-character commit SHA: \\tactions/checkout@${sha}`,
+        ],
+      },
+      {
+        file: ".github/workflows/escaped-backslash.yml",
+        lines: ["steps:", `  - uses: "\\\\u0061ctions/checkout@${sha}"`],
+        expected: [
+          `.github/workflows/escaped-backslash.yml:2: remote action must use a full 40-character commit SHA: \\u0061ctions/checkout@${sha}`,
+        ],
+      },
+    ];
+
+    for (const { file, lines, expected } of cases) {
+      expect(validateWorkflow(lines.join("\n"), file), file).toEqual(expected);
+    }
+  });
+
   test("validates the repository workflows", () => {
     expect(validateWorkflowDirectory(repositoryRoot)).toEqual([]);
   });

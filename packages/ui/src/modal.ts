@@ -95,9 +95,18 @@ function cookieDisclosure(
     return [];
   }
   const panelId = context.id(`cookies-${service.id}`);
-  const panel = el("div", { class: "lc-cookies", id: panelId, hidden: true }, [
-    cookieTable(context, service.cookies, labelledBy),
-  ]);
+  const panel = el(
+    "div",
+    {
+      class: "lc-cookies",
+      id: panelId,
+      role: "region",
+      "aria-labelledby": labelledBy,
+      tabindex: "0",
+      hidden: true,
+    },
+    [cookieTable(context, service.cookies, labelledBy)],
+  );
   const toggle = el(
     "button",
     {

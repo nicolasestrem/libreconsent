@@ -77,8 +77,9 @@ and external GitHub secret/ruleset checks remain manual unchecked items below.
 - [ ] `examples/csp-site` still passes with zero `securitypolicyviolation`
       events under `style-src 'self'` with `@libreconsent/ui` mounted
       (`tests/blocking.e2e.spec.ts`), and its policy has not been loosened to
-      make a test pass. *(Iframe/placeholder `style.cssText` strict-CSP test
-      fixture is queued for M6.)*
+      make a test pass. Iframe and generic placeholder `style.cssText` strict-CSP
+      coverage is in `examples/csp-site/index.html` and
+      `tests/blocking.e2e.spec.ts:161-242`.
 - [ ] Re-created scripts carry a nonce from the element first, then
       `blocking.nonce`; a per-element nonce always wins.
 - [ ] The UI needs no `'unsafe-inline'` for `style-src`: styles are adopted

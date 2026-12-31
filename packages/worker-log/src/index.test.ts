@@ -419,6 +419,106 @@ describe("POST /receipt", () => {
     expect(result.statuses.slice(0, 30)).toEqual(Array(30).fill(201));
     expect(result.statuses[30]).toBe(429);
   }, 45_000);
+
+  test("normalizes UUIDv4 case for rate limiting and audit queries", async () => {
+    let cancelled = false;
+    let cancelSleep: (() => void) | undefined;
+    cancelActiveRequestLoop = () => {
+      cancelled = true;
+      cancelSleep?.();
+    };
+
+    const waitForSafeWindow = (): Promise<void> => {
+      const remaining =
+        RATE_LIMIT_WINDOW_MS - (Date.now() % RATE_LIMIT_WINDOW_MS);
+      if (remaining >= MIN_WINDOW_REMAINING_MS) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          cancelSleep = undefined;
+          resolve();
+        }, remaining + 50);
+        cancelSleep = () => {
+          clearTimeout(timer);
+          cancelSleep = undefined;
+          resolve();
+        };
+      });
+    };
+
+    let result:
+      | {
+          windowStart: number;
+          windowEnd: number;
+          lowerStatuses: number[];
+          upperStatus: number;
+        }
+      | undefined;
+
+    const run = async (): Promise<void> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await waitForSafeWindow();
+        if (cancelled) {
+          return;
+        }
+        const lowerId =
+          attempt === 0
+            ? "11111111-1111-4111-8111-abcdefabcdef"
+            : `11111111-1111-4111-8111-abcdefabcd0${attempt}`;
+        const windowStart = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS);
+        const lowerStatuses: number[] = [];
+        for (let index = 0; index < 30; index += 1) {
+          if (cancelled) {
+            return;
+          }
+          lowerStatuses.push(
+            (await post(receipt({ consentId: lowerId }))).status,
+          );
+        }
+        const upperStatus = (
+          await post(receipt({ consentId: lowerId.toUpperCase() }))
+        ).status;
+        const windowEnd = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS);
+        if (attempt === 0 && windowEnd !== windowStart) {
+          continue;
+        }
+        result = { windowStart, windowEnd, lowerStatuses, upperStatus };
+        return;
+      }
+    };
+
+    activeRequestLoop = run();
+    await activeRequestLoop;
+
+    if (!result) {
+      throw new Error("UUID case rate limit test cancelled before completion.");
+    }
+    expect(result.windowEnd).toBe(result.windowStart);
+    expect(result.lowerStatuses).toEqual(Array(30).fill(201));
+    expect(result.upperStatus).toBe(429);
+
+    const mixedId = "22222222-2222-4222-8222-AbCdEfAbCdEf";
+    expect(
+      (await post(receipt({ consentId: mixedId, revision: 1 }))).status,
+    ).toBe(201);
+    expect(
+      (await post(receipt({ consentId: mixedId.toLowerCase(), revision: 2 })))
+        .status,
+    ).toBe(201);
+    const auditResponse = await get(mixedId.toUpperCase());
+    expect(auditResponse.status).toBe(200);
+    const auditBody = (await auditResponse.json()) as {
+      consentId: string;
+      receipts: Array<{ consentId: string; revision: number }>;
+    };
+    expect(auditBody.consentId).toBe(mixedId.toLowerCase());
+    expect(auditBody.receipts.map((item) => item.revision)).toEqual([1, 2]);
+    expect(auditBody.receipts.map((item) => item.consentId)).toEqual([
+      mixedId.toLowerCase(),
+      mixedId.toLowerCase(),
+    ]);
+  }, 45_000);
 });
 
 describe("GET /receipts/:consentId", () => {

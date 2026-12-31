@@ -81,7 +81,7 @@ interface GatedEntry {
 }
 
 function kindOf(element: HTMLElement): GatedKind {
-  if (element.tagName === "SCRIPT") {
+  if (element.localName === "script") {
     return "script";
   }
   return element.tagName === "IFRAME" && element.hasAttribute("data-cmp-src")
@@ -101,11 +101,13 @@ function recreate(
   fallbackNonce: string | undefined,
 ): HTMLScriptElement {
   const script = document.createElement("script");
+  const hasDivertedSource = original.hasAttribute("data-cmp-src");
   for (const attribute of Array.from(original.attributes)) {
     if (
       attribute.name === "type" ||
       attribute.name === "nonce" ||
-      attribute.name.startsWith("data-cmp-")
+      attribute.name.startsWith("data-cmp-") ||
+      (hasDivertedSource && attribute.name.toLowerCase() === "src")
     ) {
       continue;
     }
@@ -161,6 +163,8 @@ export class BlockingController {
 
   private scanned = false;
 
+  private disposed = false;
+
   /** Serializes successive unblock rounds so document order always holds. */
   private chain: Promise<void> = Promise.resolve();
 
@@ -206,6 +210,7 @@ export class BlockingController {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const cleanup of this.cleanup.splice(0)) {
       cleanup();
     }
@@ -388,7 +393,7 @@ export class BlockingController {
             continue;
           }
           const element = node as Element;
-          if (element.tagName === "SCRIPT") {
+          if (element.localName === "script") {
             if (element.matches(SCRIPT_GATE)) {
               added = this.track(element as HTMLElement) !== null || added;
               continue;
@@ -479,7 +484,7 @@ export class BlockingController {
   }
 
   private apply(): void {
-    if (!this.scanned) {
+    if (this.disposed || !this.scanned) {
       return;
     }
 
@@ -543,6 +548,9 @@ export class BlockingController {
 
   private async run(pending: GatedEntry[]): Promise<void> {
     for (const entry of pending) {
+      if (this.disposed) {
+        return;
+      }
       // Consent can be withdrawn while an earlier gate in this round is still
       // loading, so the grant is re-read immediately before each execution
       // rather than trusted from when the round was queued. Clearing the flag
@@ -556,6 +564,9 @@ export class BlockingController {
   }
 
   private execute(entry: GatedEntry): Promise<void> {
+    if (this.disposed) {
+      return Promise.resolve();
+    }
     const original = entry.element as HTMLScriptElement;
     if (original.parentNode === null) {
       return Promise.resolve();

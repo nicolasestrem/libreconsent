@@ -137,11 +137,56 @@ test("reduced motion is honored on both layers (UI-3)", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openFixture(page);
 
-  const transitions = await page
+  const bannerTransition = await page
     .locator('[data-lc-banner] [data-lc-action="accept"]')
     .evaluate((node) => getComputedStyle(node).transitionDuration);
+  expect(bannerTransition).toBe("0s");
 
-  expect(transitions).toBe("0s");
+  await page.getByRole("button", { name: "Customize" }).click();
+  const modal = page.locator("[data-lc-preferences]");
+  await expect(modal).toBeVisible();
+  for (const selector of [
+    '[data-lc-action="save"]',
+    ".lc-close",
+    ".lc-disclose",
+  ]) {
+    const duration = await modal
+      .locator(selector)
+      .first()
+      .evaluate((node) => getComputedStyle(node).transitionDuration);
+    expect(duration).toBe("0s");
+  }
+});
+
+test("expanded 5-column cookie table is keyboard-focusable and accessible at 320x568 (UI-2, UI-3)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openFixture(page);
+  await page.getByRole("button", { name: "Customize" }).click();
+  await expect(page.locator("[data-lc-preferences]")).toBeVisible();
+
+  const discloseButtons = page.getByRole("button", { name: "Show cookies" });
+  const count = await discloseButtons.count();
+  expect(count).toBeGreaterThanOrEqual(2);
+  for (let i = 0; i < count; i += 1) {
+    await discloseButtons.first().click();
+  }
+
+  const regions = page.locator(".lc-cookies");
+  await expect(regions).toHaveCount(count);
+  for (let i = 0; i < count; i += 1) {
+    const region = regions.nth(i);
+    await expect(region).toBeVisible();
+    await expect(region).toHaveAttribute("role", "region");
+    await expect(region).toHaveAttribute("tabindex", "0");
+    await expect(region).toHaveAttribute("aria-labelledby", /.+/);
+    await expect(region.locator("th")).toHaveCount(5);
+    await region.focus();
+    await expect(region).toBeFocused();
+  }
+
+  expect(await blockingViolations(page)).toEqual([]);
 });
 
 test.describe("GPC-honored UI accessibility (UI-3, UI-5, US-1)", () => {

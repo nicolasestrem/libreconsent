@@ -39,12 +39,14 @@ The request must:
   (malformed, conflicting, or mismatched values return `400`; consistent
   duplicates are accepted; oversized returns `413`), and stay at or below
   16 KiB;
-- contain no unknown fields and pass strict UUIDv4, positive-integer revision,
-  boolean-category, ISO timestamp, and action validation.
+- contain no unknown fields and pass strict UUIDv4 (normalized to lowercase for
+  rate limiting and storage), positive-integer revision, boolean-category, ISO
+  timestamp, and action validation.
 
 Allowed origins receive CORS headers. A successful insert returns
 `201 {"stored":true}`. The `RECEIPT_RATE_LIMITER` binding permits 30 requests
-per minute for each `Origin + consentId`; excess requests return 429. Cloudflare
+per minute for each `Origin + consentId` (canonical lowercase UUIDv4); excess
+requests return 429. Cloudflare
 rate limiting is deliberately permissive/eventually consistent: `wrangler.example.jsonc`
 omits `scope`, so Cloudflare counts requests per location by default. Operators
 who want cross-location counting may optionally set `"scope": "global"` on the
@@ -56,9 +58,13 @@ limit, and its key contains no IP address.
 `Authorization: Bearer <AUDIT_BEARER_TOKEN>`. Malformed percent-encoding in
 `:consentId` (such as `%E0%A4%A`, `%`, or `%ZZ`) returns `400`, checked strictly
 after the `401` bearer-authorization check so unauthenticated callers gain no
-auth oracle. It returns the consent ID and its ascending receipt trail; an
-unknown valid ID has an empty trail. The internal numeric row ID is never
-returned. Every JSON response carries `Cache-Control: no-store`.
+auth oracle. Valid UUIDv4 IDs are normalized to lowercase before querying D1, so
+existing deployments that previously stored uppercase UUIDs should run a one-time
+lowercase backfill (`UPDATE consent_receipts SET consent_id = lower(consent_id)
+WHERE consent_id != lower(consent_id)`). It returns the canonical lowercase
+consent ID and its ascending receipt trail; an unknown valid ID has an empty
+trail. The internal numeric row ID is never returned. Every JSON response carries
+`Cache-Control: no-store`.
 
 The example explicitly disables Workers observability. Do not enable invocation
 logging for this Worker: request URLs contain consent IDs and retrieval headers

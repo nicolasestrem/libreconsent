@@ -23,11 +23,10 @@ Accepted limitations and open technical risks, documented up front. IDs are `KG-
 
 ## Non-blocking engineering backlog (KG-17, recorded 2026-12-31)
 
-Tracked items deferred out of the M1–M5 maintenance pass so none are lost:
+Tracked items deferred out of the M1–M6 maintenance pass so none are lost:
 
 - **Tooling & tests:**
   - `vitest.config.ts:1:1` emits a Vite 8.4.6 `configLoader: 'native'` notice because root `package.json` lacks `"type": "module"` and `tsconfig.json` includes `*.ts` (not `*.mts`). Clean future paths: add `"type": "module"` to root `package.json` after auditing root configs, or rename to `vitest.config.mts` while updating `tsconfig.json` and `specs/TRACEABILITY.md`.
-  - `tests/ui.a11y.spec.ts:86` carries a stale comment (`"The resting disc sits at reduced opacity"`) after M3 F-23 changed `.lc-fab` to `opacity: 1` (deferred to M6).
   - `scripts/registry-consumer-gate.mjs` bumped `"vite"` from `"7.0.0"` to `"8.4.6"` to match `pnpm-workspace.yaml`; verify live against npm when running a release gate (`node_modules/vite/bin/vite.js`, `defineConfig({ base: "./" })`, Node `>=24`).
   - **G-5** relies on code review and the `uiEn`/`uiFr` key-parity test; no automated hardcoded-prose AST guardrail exists.
   - `03_MASTER_PRODUCTION_SPEC.md:115` (`Browsers`) is an un-ID'd browser support target outside `TRACEABILITY.md`.
@@ -35,13 +34,13 @@ Tracked items deferred out of the M1–M5 maintenance pass so none are lost:
   - `TrustedScriptURL` instances in Chromium `1255` are non-frozen; shadowing own `toString`/`[Symbol.toPrimitive]` could bypass `gate()` (`TrustedScriptURL.prototype.toString.call(u)` avoids it).
   - 1-arg `script.setAttribute("src")` coerces to `"undefined"` instead of throwing native arity `TypeError`.
   - A synchronous throw inside `execute()` skips remaining entries in the same `pending` batch (leaving `scheduled = true`).
-  - Nested SVG `<script>` inside `<div>`/`<svg>` hits `kindOf()` `"placeholder"` branch; gated `<script>` wrapping child gated `<script>` skips the inner one.
+  - Gated `<script>` wrapping child gated `<script>` skips the inner one. (SVG `<script>` `localName` handling in `kindOf()` and `MutationObserver` was fixed in M6 Phase 2.)
   - `config.ts:335-339` (`normalizeDefaults`) redundant `Array.isArray` double-read; `config.ts:170` (`normalizeRegions`) reads `value.length` per iteration; `config.ts:579-586` `waitForUpdate` has no upper bound.
   - `head-bootstrap.ts`: double `ownKeys` (`Reflect.ownKeys` + `for..in` inherited check), `mapping` own symbol/non-enum keys, global `Array.prototype[Symbol.iterator]` tampering.
   - Invalid UTF-16 lone surrogate `"\uD800"` accepted by `core.init()` throws `URIError` in `encodeURIComponent`; `normalizeI18n()` copies `defaultDictionary` UI-only keys into explicitly supplied locales (winning over `uiEn` when `default` overrides a UI key).
   - Storage limits (F-14): ~4 KB cookie cap (including `encodeURIComponent` expansion) and `sameSite: "None"` requiring HTTPS (documented in `packages/core/README.md` and `CFG-4`).
 - **UI (`packages/ui`):**
-  - `axe-core` `scrollable-region-focusable` (serious) on `.lc-cookies` (`packages/ui/src/modal.ts:98`) at `320×568` when 5-column cookie tables are expanded (lacks `tabindex="0"` / `role="region"`).
+  - *(Resolved in M6 Phase 2: `.lc-cookies` at `packages/ui/src/modal.ts:98` now carries `role="region"`, `aria-labelledby`, and `tabindex="0"`, covered by `tests/ui.a11y.spec.ts` at `320×568`.)*
   - 200-char unbroken `ui.preferences.title` / `description` / `ui.optOut.gpcHonored` overflow `.lc-modal-head` / `.lc-modal-body` (`.lc-title`, `.lc-text`, `.lc-status` lack `min-inline-size: 0; overflow-wrap: anywhere;`).
   - `box`/`bar-bottom` overflowing flex containers omit trailing `padding-block-end` at `320×200`/`320×256` (all buttons stay reachable).
   - `packages/ui/tsup.config.ts:60` warning `location.line` is 1-based relative to the CSS template body (offset by 13 header lines).
@@ -53,5 +52,5 @@ Tracked items deferred out of the M1–M5 maintenance pass so none are lost:
 - **Worker-Log (`packages/worker-log`):**
   - Broad `TypeError` catch maps any stream-read `TypeError` to `400 "Request body must be valid UTF-8."`, and `SyntaxError.message.startsWith("Content-Length ")` is used instead of a custom error class.
   - UTF-8 BOM (`0xEF 0xBB 0xBF`) is stripped by default (`ignoreBOM: false`, RFC 8259 § 8.1).
-  - `UUID_V4` `/i` accepts uppercase while SQLite `WHERE consent_id = ?` is case-sensitive.
+  - *(Resolved in M6 Phase 2: `validatePayload()` and `handleGet()` now normalize UUIDv4 `consentId` values to lowercase for both rate limiting and D1 queries; existing live D1 deployments with pre-existing uppercase rows require a one-time lowercase backfill — see `packages/worker-log/README.md`.)*
   - Non-`GET` methods on `/receipts/:consentId` return `404` instead of `405` + `Allow`.

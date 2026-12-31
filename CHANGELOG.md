@@ -27,9 +27,9 @@ All notable changes to this project are documented in this file.
   when `state.gpcApplied === true`, with exact `uiEn`/`uiFr` key parity (G-5).
 - `"sideEffects"` package metadata across all four packages for clean
   tree-shaking (F-31).
-- `// SPDX-License-Identifier: MIT` headers on 18 maintained non-package files
-  (9 `scripts/`, 8 `tests/`, `examples/theme-studio/studio.js`) plus
-  `scripts/quickstart-assets.test.mjs`.
+- `// SPDX-License-Identifier: MIT` headers on 19 modified existing files
+  (9 `scripts/`, 9 `tests/`, `examples/theme-studio/studio.js`) plus 2 new
+  files (`scripts/quickstart-assets.test.mjs`, `tests/ui-hardening.e2e.spec.ts`).
 - Strict-CSP iframe/placeholder elements in `examples/csp-site` (reusing
   `/blocking-site/embed.html` under the unchanged `style-src 'self'` policy)
   and M6 E2E/a11y coverage: `tests/ui-hardening.e2e.spec.ts`,
@@ -148,21 +148,47 @@ All notable changes to this project are documented in this file.
     `scripts/check-traceability.mjs` (`stripInlineYamlComment`, `pendingStep`
     reset, and balanced-paren test-title verification against
     `specs/TRACEABILITY.md`).
-  - Wrapped `examples/theme-studio` export `.code-block` regions to eliminate
+  - F-29: replaced `JSON.parse(JSON.stringify(...))` with `structuredClone(...)`
+    in `examples/bridge-site/index.html` at lines 267 and 350 only (keeping
+    `snapshotValue` at line 154 untouched).
+- **Tier-5 adversarial hardening (M6):**
+  - `packages/worker-log`: normalized UUIDv4 `consentId` values to lowercase in
+    `validatePayload()` and `handleGet()` so rate-limit keys and D1 audit
+    queries cannot split or bypass on hex case (existing live D1 deployments
+    with uppercase rows need a one-time lowercase backfill).
+  - `packages/core/src/blocking.ts`: made `data-cmp-src` authoritative when
+    copying attributes in `recreate()` (closing stale-`src` execution on denied
+    reassigned non-http(s) URLs), matched `localName === "script"` in `kindOf()`
+    and the `MutationObserver` fast path so dynamically appended standalone SVG
+    `<script>` gates are tracked and replayed, and added a `disposed` guard so
+    in-flight async chains stop after `dispose()` / `reset()`.
+  - `packages/ui/src/modal.ts`: added `role="region"`, `aria-labelledby`, and
+    `tabindex="0"` on `.lc-cookies` so expanded 5-column cookie tables are
+    keyboard-scrollable at `320×568` (`0` `axe-core` serious violations).
+  - `scripts/check-workflows.mjs`: decoded standard YAML double-quoted escapes
+    (`\xXX`, `\uXXXX`, `\UXXXXXXXX`, `\/`, `\"`, `\\`) and rejected unsupported
+    escapes or literal backslashes in `uses:` values.
+  - `examples/theme-studio`: wrapped export `.code-block` regions to eliminate
     `axe-core` `scrollable-region-focusable`; darkened light `--studio-pass`
     (`#1a7f37` → `#116329`, `5.74:1`) and light `--studio-fail` (`#cf222e` →
     `#b62324`, `4.94:1`), lightened dark `--studio-fail` (`#f85149` → `#ff7b72`,
     `5.47:1`), and left dark `--studio-pass` (`#3fb950`, `5.40:1`) unchanged so
-    `.contrast-chip` meets WCAG 2.1 AA over 16% `color-mix`.
-  - F-29: replaced `JSON.parse(JSON.stringify(...))` with `structuredClone(...)`
-    in `examples/bridge-site/index.html` at lines 267 and 350 only (keeping
-    `snapshotValue` at line 154 untouched).
-  - Reordered `select` and `.btn-stack` rules in
-    `examples/theme-studio/studio.css` to clear both Biome 2.6
-    `noDescendingSpecificity` warnings with zero suppressions and identical
-    cascade.
-- Merged duplicate `### Added`, `### Changed`, and `### Fixed` sections in
-  `[1.0.0]` below (every bullet preserved verbatim).
+    `.contrast-chip` meets WCAG 2.1 AA over 16% `color-mix`; reordered `select`
+    and `.btn-stack` rules in `studio.css` to clear Biome 2.6
+    `noDescendingSpecificity` warnings; darkened `sunset` (`#7d5e66`) and
+    `bubblegum` (`#805263`) `muted` tokens with a new `muted-surface` contrast
+    badge; defaulted `fabPos` to `bottom-end` so `.lc-fab` is unoccluded beside
+    the desktop panel; and fixed `copy()` double-click label/timer handling plus
+    `resetAll()` hash clearing.
+  - Docs & release procedure: removed extra `-- ` flags in `RELEASING.md` for
+    `pnpm@11.15.1` and added root `package.json` to the version-bump list;
+    corrected stale line references, SPDX counts, and prose in
+    `specs/SECURITY_CHECKLIST.md`, `specs/07_KNOWN_GAPS.md`,
+    `specs/US_NOTES.md`, `specs/03_MASTER_PRODUCTION_SPEC.md`,
+    `CONTRIBUTING.md`, `examples/README.md`, and
+    `examples/dynamic-site/index.html`.
+- Housekeeping: merged duplicate `### Added`, `### Changed`, and `### Fixed`
+  sections in `[1.0.0]` below (every bullet preserved verbatim).
 
 ### Security
 
@@ -209,14 +235,14 @@ All notable changes to this project are documented in this file.
   guard unnoticed.
 - `scripts/release-prepare.mjs` escapes the full regex metacharacter set —
   backslash included — when interpolating the version into the changelog
-  heading pattern, and the network-silence e2e spec parses URLs and compares
-  `hostname` exactly instead of substring-matching or using unanchored
-  patterns.
+  heading pattern, and the network-silence e2e spec parses URLs via
+  `isHost()` to compare `hostname` exactly for positive/loader assertions while
+  retaining conservative `url.includes(...)` matching in `forbiddenHits`.
 
 ### Deferred / Owner decisions
 
 - Cutting and publishing `v1.1.2` / `v1.2.0` (npm `@libreconsent/core@1.1.1`
-  predates PR `#31`/`#35` security fixes and M1–M5 changes).
+  predates PR `#31`/`#35` security fixes and M1–M6 changes).
 - Pushing `chore/deep-maintenance-2026-12`, opening a PR, or merging.
 - Deleting 24 stale remote branches.
 - Enabling GitHub Secret Scanning, Push Protection, and Ruleset `19899398`

@@ -115,7 +115,23 @@ test.describe("Theme Studio", () => {
 
     await page.locator('[data-lc-banner] [data-lc-action="accept"]').click();
     await expect(page.locator("[data-lc-banner]")).toBeHidden();
-    await expect(page.locator(".lc-fab")).toBeVisible();
+    const fab = page.locator(".lc-fab");
+    await expect(fab).toBeVisible();
+    await expect(fab).toHaveAttribute("data-lc-position", "bottom-end");
+    await fab.hover();
+    await expect(page.locator(".lc-fab-label")).toHaveCSS("opacity", "1");
+    const hitMatchesHost = await fab.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      const root = el.getRootNode();
+      return root instanceof ShadowRoot
+        ? hit === root.host
+        : hit === el || el.contains(hit);
+    });
+    expect(hitMatchesHost).toBe(true);
 
     await page.locator('[data-studio="restart"]').click();
     await expect(page.locator("[data-lc-banner]")).toBeVisible();
@@ -152,6 +168,7 @@ test.describe("Theme Studio", () => {
     await expect(page.locator('[data-studio="export-css"]')).toContainText(
       "Using library defaults",
     );
+    await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
   });
 
   test("the Do-Not-Sell control opens the opt-out dialog", async ({ page }) => {

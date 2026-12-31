@@ -47,13 +47,37 @@ function stripInlineYamlComment(line) {
   return line;
 }
 
+function decodeYamlDoubleQuoted(inner) {
+  let invalidEscape = false;
+  const value = inner.replace(
+    /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(["\\/])|(.?))/g,
+    (match, hex2, hex4, hex8, simple) => {
+      const hex = hex2 ?? hex4 ?? hex8;
+      if (hex !== undefined) {
+        const codePoint = Number.parseInt(hex, 16);
+        if (codePoint <= 0x10ffff) {
+          return String.fromCodePoint(codePoint);
+        }
+        invalidEscape = true;
+        return match;
+      }
+      if (simple !== undefined) {
+        return simple;
+      }
+      invalidEscape = true;
+      return match;
+    },
+  );
+  return { value, invalidEscape };
+}
+
 function unquoteYamlScalar(value) {
   const trimmed = value.trim();
   if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed.at(-1) === "'") {
     return trimmed.slice(1, -1).replaceAll("''", "'");
   }
   if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed.at(-1) === '"') {
-    return trimmed.slice(1, -1).replace(/\\(["\\])/g, "$1");
+    return decodeYamlDoubleQuoted(trimmed.slice(1, -1)).value;
   }
   return trimmed;
 }
@@ -232,13 +256,25 @@ export function validateWorkflow(source, file) {
         (rawUses.length < 2 || !rawUses.endsWith("'"))) ||
       (rawUses.startsWith('"') &&
         (rawUses.length < 2 || !rawUses.endsWith('"')));
-    const reference = unquoteYamlScalar(rawUses);
+    const isDoubleQuoted =
+      rawUses.length >= 2 && rawUses.startsWith('"') && rawUses.endsWith('"');
+    const decodedDoubleQuoted = isDoubleQuoted
+      ? decodeYamlDoubleQuoted(rawUses.slice(1, -1))
+      : undefined;
+    const reference =
+      decodedDoubleQuoted !== undefined
+        ? decodedDoubleQuoted.value
+        : unquoteYamlScalar(rawUses);
+    const hasInvalidEscape =
+      decodedDoubleQuoted?.invalidEscape === true ||
+      (isDoubleQuoted && reference.includes("\\"));
     const normalizedCheckoutReference = reference
       .replace(/^["']+/, "")
       .toLowerCase();
     const lineNumber = index + 1;
     if (
       hasUnclosedQuote ||
+      hasInvalidEscape ||
       (!localActionReference.test(reference) &&
         !remoteActionReference.test(reference))
     ) {

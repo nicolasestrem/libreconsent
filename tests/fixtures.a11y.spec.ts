@@ -36,3 +36,39 @@ for (const fixture of fixtures) {
     expect(blockingViolations).toEqual([]);
   });
 }
+
+for (const preset of ["sunset", "bubblegum"] as const) {
+  test(`theme-studio ${preset} preset banner and preferences modal have no serious or critical accessibility violations`, async ({
+    page,
+  }) => {
+    await page.goto("/theme-studio/");
+    await page.locator("[data-lc-banner]").waitFor({ state: "visible" });
+    await page.locator(`[data-preset="${preset}"]`).click();
+    await expect(
+      page.locator('[data-contrast="muted-surface"]'),
+    ).toHaveAttribute("data-state", "pass");
+    await expect(page.locator('[data-contrast="muted-bg"]')).toHaveAttribute(
+      "data-state",
+      "pass",
+    );
+
+    const bannerResults = await new AxeBuilder({ page }).analyze();
+    expect(
+      bannerResults.violations.filter(
+        (violation) =>
+          violation.impact === "critical" || violation.impact === "serious",
+      ),
+    ).toEqual([]);
+
+    await page.locator('[data-studio="open-prefs"]').click();
+    await page.locator("[data-lc-preferences]").waitFor({ state: "visible" });
+
+    const modalResults = await new AxeBuilder({ page }).analyze();
+    expect(
+      modalResults.violations.filter(
+        (violation) =>
+          violation.impact === "critical" || violation.impact === "serious",
+      ),
+    ).toEqual([]);
+  });
+}

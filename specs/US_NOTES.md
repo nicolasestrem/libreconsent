@@ -58,7 +58,7 @@ Three findings support this:
    effect only while `ad_storage` is denied, and it redacts ad click identifiers in Google Ads
    and Floodlight network requests. Google documents it as a `gtag('set', ...)` call placed in
    the head before any configuration command — which is exactly where libreconsent already
-   emits it (`packages/core/src/head-bootstrap.ts:142-144`, gated on `adsDataRedaction`). The
+   emits it (`packages/core/src/head-bootstrap.ts:267`, gated on `adsDataRedaction`). The
    RDP parameters are separately named (`restricted_data_processing`, `restrictDataProcessing`,
    `rdp`) and belong to the ad tags, not to the consent-mode surface.
 2. Google states that it receives GPC signals directly and activates RDP for those ad requests
