@@ -1527,6 +1527,55 @@ describe("dynamic injection safety net (BLK-4)", () => {
     expect(div.hasAttribute("data-cmp-src")).toBe(false);
   });
 
+  test("throws TypeError for non-script receivers passed to patched src setter (F-07)", () => {
+    netFor();
+    const div = document.createElement("div");
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLScriptElement.prototype,
+      "src",
+    )?.set;
+
+    expect(setter).toBeTypeOf("function");
+    let caught: unknown;
+    try {
+      setter?.call(div, "/vendor.js");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: "TypeError",
+      message: expect.stringContaining("HTMLScriptElement"),
+    });
+    expect(div.hasAttribute("src")).toBe(false);
+    expect(div.hasAttribute("data-cmp-category")).toBe(false);
+    expect(div.hasAttribute("data-cmp-src")).toBe(false);
+  });
+
+  test("throws TypeError for Symbol script attribute names and src values (F-07)", () => {
+    netFor();
+    const byName = document.createElement("script");
+    expect(() => {
+      byName.setAttribute(Symbol("x") as unknown as string, "v");
+    }).toThrow(TypeError);
+    expect(byName.attributes.length).toBe(0);
+
+    const byAttr = document.createElement("script");
+    expect(() => {
+      byAttr.setAttribute("src", Symbol("x") as unknown as string);
+    }).toThrow(TypeError);
+    expect(byAttr.hasAttribute("src")).toBe(false);
+    expect(byAttr.hasAttribute("data-cmp-src")).toBe(false);
+    expect(byAttr.hasAttribute("data-cmp-category")).toBe(false);
+
+    const byProp = document.createElement("script");
+    expect(() => {
+      byProp.src = Symbol("x") as unknown as string;
+    }).toThrow(TypeError);
+    expect(byProp.hasAttribute("src")).toBe(false);
+    expect(byProp.hasAttribute("data-cmp-src")).toBe(false);
+    expect(byProp.hasAttribute("data-cmp-category")).toBe(false);
+  });
+
   test("coerces stateful name and value once to prevent TOCTOU bypass (F-07)", () => {
     netFor();
     const byName = document.createElement("script");

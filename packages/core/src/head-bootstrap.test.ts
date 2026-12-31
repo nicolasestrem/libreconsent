@@ -238,4 +238,132 @@ describe("Consent Mode head bootstrap (CM-1, CM-3)", () => {
       ],
     ]);
   });
+
+  test.each([
+    { name: "empty array on second read", secondRead: [] as unknown },
+    { name: "undefined on second read", secondRead: undefined },
+  ])(
+    "reads deniedRegions getter once ($name) without TOCTOU drift",
+    ({ secondRead }) => {
+      let reads = 0;
+      const defaults: Record<string, unknown> = {};
+      Object.defineProperty(defaults, "deniedRegions", {
+        enumerable: true,
+        get() {
+          reads += 1;
+          return reads === 1 ? ["fr"] : secondRead;
+        },
+      });
+      const target: TestWindow = {
+        libreconsentConsentMode: {
+          enabled: true,
+          defaults,
+        },
+      };
+
+      installConsentModeDefaults(target);
+
+      expect(reads).toBe(1);
+      expect(commands(target)).toEqual([
+        [
+          "consent",
+          "default",
+          {
+            analytics_storage: "denied",
+            ad_storage: "denied",
+            ad_user_data: "denied",
+            ad_personalization: "denied",
+            wait_for_update: 500,
+            region: ["FR"],
+          },
+        ],
+        [
+          "consent",
+          "default",
+          {
+            analytics_storage: "granted",
+            ad_storage: "granted",
+            ad_user_data: "granted",
+            ad_personalization: "granted",
+          },
+        ],
+      ]);
+    },
+  );
+
+  test("reads deniedRegions element getter once without TOCTOU drift", () => {
+    let elementReads = 0;
+    const regions: unknown[] = [];
+    Object.defineProperty(regions, "0", {
+      enumerable: true,
+      get() {
+        elementReads += 1;
+        return elementReads === 1 ? "fr" : "   ";
+      },
+    });
+    const target: TestWindow = {
+      libreconsentConsentMode: {
+        enabled: true,
+        defaults: { deniedRegions: regions },
+      },
+    };
+
+    installConsentModeDefaults(target);
+
+    expect(elementReads).toBe(1);
+    expect(commands(target)).toEqual([
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "denied",
+          ad_storage: "denied",
+          ad_user_data: "denied",
+          ad_personalization: "denied",
+          wait_for_update: 500,
+          region: ["FR"],
+        },
+      ],
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "granted",
+          ad_storage: "granted",
+          ad_user_data: "granted",
+          ad_personalization: "granted",
+        },
+      ],
+    ]);
+  });
+
+  test("reads enabled getter once in standalone bootstrap config", () => {
+    let enabledReads = 0;
+    const config: Record<string, unknown> = {};
+    Object.defineProperty(config, "enabled", {
+      enumerable: true,
+      get() {
+        enabledReads += 1;
+        return enabledReads === 1;
+      },
+    });
+    const target: TestWindow = { libreconsentConsentMode: config };
+
+    installConsentModeDefaults(target);
+
+    expect(enabledReads).toBe(1);
+    expect(commands(target)).toEqual([
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "denied",
+          ad_storage: "denied",
+          ad_user_data: "denied",
+          ad_personalization: "denied",
+          wait_for_update: 500,
+        },
+      ],
+    ]);
+  });
 });

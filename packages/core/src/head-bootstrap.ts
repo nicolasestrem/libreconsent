@@ -46,37 +46,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isRegionalDefaults(
-  value: unknown,
-): value is { deniedRegions: string[] } {
+function normalizeRegionalDefaults(value: unknown): string[] | null {
   if (!isRecord(value)) {
-    return false;
+    return null;
   }
   const keys = Reflect.ownKeys(value);
   if (keys.length !== 1 || keys[0] !== "deniedRegions") {
-    return false;
+    return null;
   }
   for (const key in value) {
     if (key !== "deniedRegions") {
-      return false;
+      return null;
     }
   }
   const regions = value.deniedRegions;
   if (!Array.isArray(regions) || regions.length === 0) {
-    return false;
+    return null;
   }
   const seen = new Set<string>();
   for (const region of regions) {
     if (typeof region !== "string") {
-      return false;
+      return null;
     }
     const normalized = region.trim().toUpperCase();
     if (!normalized || seen.has(normalized)) {
-      return false;
+      return null;
     }
     seen.add(normalized);
   }
-  return true;
+  return [...seen];
 }
 
 function normalizeMappingValue(value: unknown): ConsentModeMappingValue | null {
@@ -147,21 +145,26 @@ function normalizeStandaloneConfig(
   if (!isRecord(value)) {
     return deniedEverywhere;
   }
-  if (value.enabled === undefined || value.enabled === false) {
+  const enabled = value.enabled;
+  if (enabled === undefined || enabled === false) {
     return null;
   }
-  if (value.enabled !== true) {
+  if (enabled !== true) {
     return deniedEverywhere;
   }
 
-  const defaults = value.defaults ?? "denied-everywhere";
+  const rawDefaults = value.defaults ?? "denied-everywhere";
+  const defaults =
+    rawDefaults === "denied-everywhere"
+      ? rawDefaults
+      : normalizeRegionalDefaults(rawDefaults);
   const waitForUpdate = value.waitForUpdate ?? 500;
   const adsDataRedaction = value.adsDataRedaction ?? false;
   const urlPassthrough = value.urlPassthrough ?? false;
   const mapping = normalizeMapping(value.mapping);
 
   if (
-    (defaults !== "denied-everywhere" && !isRegionalDefaults(defaults)) ||
+    defaults === null ||
     typeof waitForUpdate !== "number" ||
     !Number.isInteger(waitForUpdate) ||
     waitForUpdate < 1 ||
@@ -174,13 +177,7 @@ function normalizeStandaloneConfig(
 
   return {
     defaults:
-      defaults === "denied-everywhere"
-        ? defaults
-        : {
-            deniedRegions: defaults.deniedRegions.map((region) =>
-              region.trim().toUpperCase(),
-            ),
-          },
+      defaults === "denied-everywhere" ? defaults : { deniedRegions: defaults },
     mapping,
     waitForUpdate,
     adsDataRedaction,

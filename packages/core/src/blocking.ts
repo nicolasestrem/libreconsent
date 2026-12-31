@@ -259,7 +259,7 @@ export class BlockingController {
       // conforming code assigns a TrustedScriptURL, and `new URL(...)` is
       // common. Rejecting non-strings here would fail open on exactly the
       // most hardened pages.
-      const href = String(url);
+      const href = `${url as string}`;
       const rawCategory = script.getAttribute("data-cmp-category");
       const existingCategory = rawCategory !== null ? rawCategory.trim() : "";
       if (existingCategory !== "") {
@@ -334,9 +334,11 @@ export class BlockingController {
               nativeSet.call(this, value);
               return;
             }
+            // Template coercion matches WebIDL ToString: throws TypeError on
+            // Symbol while calling toString() once (unlike String(sym)).
             const forward: unknown = isTrustedScriptUrl(value)
               ? value
-              : String(value);
+              : `${value}`;
             if (!gate(this, forward)) {
               nativeSet.call(this, forward as string);
             }
@@ -357,11 +359,9 @@ export class BlockingController {
         nativeSetAttribute.call(this, name, value);
         return;
       }
-      const attrName = String(name);
+      const attrName = `${name}`;
       if (attrName.toLowerCase() === "src") {
-        const forward: unknown = isTrustedScriptUrl(value)
-          ? value
-          : String(value);
+        const forward: unknown = isTrustedScriptUrl(value) ? value : `${value}`;
         if (gate(this, forward)) {
           return;
         }
