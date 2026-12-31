@@ -149,9 +149,11 @@ All notable changes to this project are documented in this file.
     reset, and balanced-paren test-title verification against
     `specs/TRACEABILITY.md`).
   - Wrapped `examples/theme-studio` export `.code-block` regions to eliminate
-    `axe-core` `scrollable-region-focusable` and darkened light/dark
-    `--studio-pass`/`--studio-fail` tokens so `.contrast-chip` meets WCAG 2.1 AA
-    (≥ 4.94:1 over 16% `color-mix`).
+    `axe-core` `scrollable-region-focusable`; darkened light `--studio-pass`
+    (`#1a7f37` → `#116329`, `5.74:1`) and light `--studio-fail` (`#cf222e` →
+    `#b62324`, `4.94:1`), lightened dark `--studio-fail` (`#f85149` → `#ff7b72`,
+    `5.47:1`), and left dark `--studio-pass` (`#3fb950`, `5.40:1`) unchanged so
+    `.contrast-chip` meets WCAG 2.1 AA over 16% `color-mix`.
   - F-29: replaced `JSON.parse(JSON.stringify(...))` with `structuredClone(...)`
     in `examples/bridge-site/index.html` at lines 267 and 350 only (keeping
     `snapshotValue` at line 154 untouched).

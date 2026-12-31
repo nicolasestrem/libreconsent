@@ -274,7 +274,7 @@ test("box layout fits 320x568 and long floating button label truncates with elli
     expect(bannerBox?.x ?? -1).toBeGreaterThanOrEqual(0);
     expect(bannerBox?.y ?? -1).toBeGreaterThanOrEqual(0);
     expect((bannerBox?.x ?? 0) + (bannerBox?.width ?? 0)).toBeLessThanOrEqual(
-      320,
+      304,
     );
     expect((bannerBox?.y ?? 0) + (bannerBox?.height ?? 0)).toBeLessThanOrEqual(
       568,
@@ -343,6 +343,7 @@ test("short viewports keep box, modal banner, and preferences scrollable with re
     });
     const boxBanner = page.locator('[data-lc-banner][data-layout="box"]');
     await expect(boxBanner).toBeVisible();
+    await expect(boxBanner).toHaveCSS("overflow-y", "auto");
     expect(
       await boxBanner.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
@@ -368,6 +369,7 @@ test("short viewports keep box, modal banner, and preferences scrollable with re
     });
     const modalBanner = page.locator('[data-lc-banner][data-layout="modal"]');
     await expect(modalBanner).toBeVisible();
+    await expect(page.locator(".lc-overlay")).toHaveCSS("overflow-y", "auto");
     expect(
       await modalBanner.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
@@ -393,6 +395,7 @@ test("short viewports keep box, modal banner, and preferences scrollable with re
     await barBottom.locator('[data-lc-action="customize"]').click();
     const modal = page.locator("[data-lc-preferences]");
     await expect(modal).toBeVisible();
+    await expect(page.locator(".lc-overlay")).toHaveCSS("overflow-y", "auto");
     expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     );
@@ -453,10 +456,21 @@ test("short viewports keep box, modal banner, and preferences scrollable with re
     };
   });
 
-  expect(safeAreaReport.barBottomRule).toContain("safe-area-inset-bottom");
-  expect(safeAreaReport.barBottomRule).toContain("safe-area-inset-left");
-  expect(safeAreaReport.barBottomRule).toContain("safe-area-inset-right");
-  expect(safeAreaReport.boxRule).toContain("safe-area-inset-bottom");
+  expect(safeAreaReport.barBottomRule).toMatch(
+    /padding-bottom:[^;]*safe-area-inset-bottom/,
+  );
+  expect(safeAreaReport.barBottomRule).toMatch(
+    /padding-left:[^;]*safe-area-inset-left/,
+  );
+  expect(safeAreaReport.barBottomRule).toMatch(
+    /padding-right:[^;]*safe-area-inset-right/,
+  );
+  expect(safeAreaReport.boxRule).toMatch(
+    /inset-block-end:[^;]*safe-area-inset-bottom/,
+  );
+  expect(safeAreaReport.boxRule).toMatch(
+    /max-block-size:[^;]*safe-area-inset-bottom/,
+  );
   expect(safeAreaReport.overlayRule).toContain("safe-area-inset-top");
   expect(safeAreaReport.overlayRule).toContain("safe-area-inset-right");
   expect(safeAreaReport.overlayRule).toContain("safe-area-inset-bottom");
