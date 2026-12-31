@@ -45,7 +45,7 @@ body:
       description: >-
         Version of each affected package, or the commit SHA if you built from
         source.
-      placeholder: "@libreconsent/core 1.0.0, @libreconsent/ui 1.0.0"
+      placeholder: "@libreconsent/core 1.1.1, @libreconsent/ui 1.1.1"
     validations:
       required: true
 

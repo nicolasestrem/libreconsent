@@ -51,10 +51,7 @@ export interface CategoryConfig {
  * Google Consent Mode v2 signal names accepted by the configuration.
  */
 export type GoogleSignal =
-  | "analytics_storage"
-  | "ad_storage"
-  | "ad_user_data"
-  | "ad_personalization";
+  "analytics_storage" | "ad_storage" | "ad_user_data" | "ad_personalization";
 
 /**
  * A Consent Mode signal that must remain denied independently of category
