@@ -27,6 +27,12 @@ describe("renderer option normalization (UI-1, UI-4, UI-5, UI-6, UI-8)", () => {
     expect(normalizeOptions({})).toEqual(normalizeOptions());
   });
 
+  test("accepts a null-prototype options object", () => {
+    const nullProto = Object.create(null) as UiOptions;
+
+    expect(normalizeOptions(nullProto)).toEqual(normalizeOptions());
+  });
+
   test("keeps every supplied option", () => {
     const container = document.createElement("div");
 
@@ -113,6 +119,11 @@ describe("renderer option normalization (UI-1, UI-4, UI-5, UI-6, UI-8)", () => {
     {
       name: "a null options argument",
       options: null,
+      path: "options",
+    },
+    {
+      name: "an array options argument",
+      options: [],
       path: "options",
     },
   ])("throws at $path for $name", ({ options, path }) => {

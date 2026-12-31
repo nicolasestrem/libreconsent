@@ -14,8 +14,9 @@ interface ConsentControls {
  * Accessible name of the focused element, resolved through shadow roots.
  *
  * Runs in the page and stays self-contained so `page.evaluate` can serialize
- * it. `document.activeElement` reports the shadow host, and the controls use
- * `aria-labelledby`, so neither the host nor `textContent` alone is enough.
+ * it. `document.activeElement` reports the shadow host, and controls use
+ * `aria-labelledby` or associated `<label for>` elements, so neither the host
+ * nor `textContent` alone is enough.
  */
 function focusedLabel(): string {
   let node: Element | null = document.activeElement;
@@ -35,6 +36,12 @@ function focusedLabel(): string {
         .join(" ")
         .trim() || ""
     );
+  }
+  if (node instanceof HTMLInputElement && node.labels?.length) {
+    return Array.from(node.labels)
+      .map((label) => label.textContent?.trim() ?? "")
+      .join(" ")
+      .trim();
   }
   return (
     node.getAttribute("aria-label")?.trim() ?? node.textContent?.trim() ?? ""

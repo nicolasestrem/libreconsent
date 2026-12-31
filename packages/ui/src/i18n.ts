@@ -7,9 +7,24 @@ function availableLocales(config: NormalizedCmpConfig): string[] {
   return Object.keys(config.i18n.translations);
 }
 
+/** Internal own-property check compatible with ES2020 lib and null prototypes. */
+export function hasOwn(record: object, key: PropertyKey): boolean {
+  return Reflect.apply(Object.prototype.hasOwnProperty, record, [
+    key,
+  ]) as boolean;
+}
+
 /** Lowercased base language of a locale tag (`fr-CA` becomes `fr`). */
 function baseLanguage(locale: string): string {
   return (locale.split("-")[0] ?? locale).toLowerCase();
+}
+
+function uiReference(locale: string): Readonly<Dictionary> | undefined {
+  if (hasOwn(uiDictionaries, locale)) {
+    return uiDictionaries[locale];
+  }
+  const base = baseLanguage(locale);
+  return hasOwn(uiDictionaries, base) ? uiDictionaries[base] : undefined;
 }
 
 /**
@@ -71,12 +86,16 @@ export function buildDictionary(
   config: NormalizedCmpConfig,
   locale: string,
 ): Dictionary {
-  const reference =
-    uiDictionaries[locale] ?? uiDictionaries[baseLanguage(locale)] ?? uiEn;
+  const defaultReference = uiReference(config.i18n.default);
+  const localeReference = uiReference(locale);
+  const configured = hasOwn(config.i18n.translations, locale)
+    ? config.i18n.translations[locale]
+    : undefined;
   return {
     ...uiEn,
-    ...reference,
-    ...config.i18n.translations[locale],
+    ...defaultReference,
+    ...localeReference,
+    ...configured,
   };
 }
 
@@ -85,5 +104,5 @@ export function buildDictionary(
  * the gap is visible rather than silent (matching the core's behavior).
  */
 export function translate(dictionary: Dictionary, key: string): string {
-  return dictionary[key] ?? key;
+  return hasOwn(dictionary, key) ? (dictionary[key] ?? key) : key;
 }

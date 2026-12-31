@@ -68,7 +68,11 @@ function fail(path: string, message: string): never {
  * offending path so setup mistakes surface at mount time.
  */
 export function normalizeOptions(options: UiOptions = {}): NormalizedUiOptions {
-  if (options === null || typeof options !== "object") {
+  if (
+    options === null ||
+    typeof options !== "object" ||
+    Array.isArray(options)
+  ) {
     fail("options", "must be an object");
   }
 
