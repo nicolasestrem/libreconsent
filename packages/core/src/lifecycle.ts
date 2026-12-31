@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { BlockingController } from "./blocking";
-import { AD_SIGNALS } from "./config";
+import { AD_SIGNALS, hasOwn } from "./config";
 import { ConsentModeAdapter } from "./consent-mode";
 import { ConsentError } from "./errors";
 import { deliverReceipt } from "./receipt";
@@ -21,6 +21,8 @@ import type {
   NormalizedCmpConfig,
   ReadyEvent,
 } from "./types";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 type DecisionKind = "accept" | "reject" | "selection" | "withdraw";
 
@@ -279,17 +281,14 @@ export class ConsentLifecycle implements ConsentApi {
     }
 
     const stored = readStored(this.config.storage);
-    if (stored.decision) {
-      reconcileStored(this.config.storage, stored);
-    }
 
     let reason: ReadyEvent["reason"] = "new";
     let prefill: ConsentPrefill | undefined;
     const storedState = stored.decision?.state;
     if (storedState) {
+      const age = Date.now() - Date.parse(storedState.updatedAt);
       const expired =
-        Date.now() - Date.parse(storedState.updatedAt) >=
-        this.config.storage.expiresDays * 24 * 60 * 60 * 1000;
+        age >= this.config.storage.expiresDays * DAY_MS || age < -DAY_MS;
       if (expired) {
         reason = "expired";
       } else if (storedState.revision < this.config.revision) {
@@ -298,6 +297,7 @@ export class ConsentLifecycle implements ConsentApi {
       } else if (storedState.revision === this.config.revision) {
         reason = "restored";
         this.active = this.sanitizeStoredState(storedState);
+        reconcileStored(this.config.storage, stored);
       }
     }
 
@@ -513,10 +513,15 @@ export class ConsentLifecycle implements ConsentApi {
     for (const category of this.config.categories) {
       state.categories[category.id] =
         !category.readonly && category.services.length === 0
-          ? (prefill?.categories[category.id] ?? category.enabled)
+          ? prefill && hasOwn(prefill.categories, category.id)
+            ? (prefill.categories[category.id] ?? category.enabled)
+            : category.enabled
           : category.enabled;
       for (const service of category.services) {
-        const selected = prefill?.services[service.id] ?? category.enabled;
+        const selected =
+          prefill && hasOwn(prefill.services, service.id)
+            ? (prefill.services[service.id] ?? category.enabled)
+            : category.enabled;
         state.services[service.id] =
           selected && this.isApplicable(service.onlyRegions);
       }
@@ -601,14 +606,19 @@ export class ConsentLifecycle implements ConsentApi {
     const sanitized = this.createBaseState();
     for (const category of this.config.categories) {
       if (!category.readonly && category.services.length === 0) {
-        sanitized.categories[category.id] =
-          state.categories[category.id] ?? false;
+        sanitized.categories[category.id] = hasOwn(
+          state.categories,
+          category.id,
+        )
+          ? (state.categories[category.id] ?? false)
+          : false;
       }
       for (const service of category.services) {
         if (!category.readonly) {
           sanitized.services[service.id] =
-            (state.services[service.id] ?? false) &&
-            this.isApplicable(service.onlyRegions);
+            (hasOwn(state.services, service.id)
+              ? (state.services[service.id] ?? false)
+              : false) && this.isApplicable(service.onlyRegions);
         }
       }
       this.recomputeCategory(sanitized, category);

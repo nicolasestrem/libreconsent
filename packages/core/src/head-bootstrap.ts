@@ -49,13 +49,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isRegionalDefaults(
   value: unknown,
 ): value is { deniedRegions: string[] } {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.deniedRegions) &&
-    value.deniedRegions.every(
-      (region) => typeof region === "string" && region.trim() !== "",
-    )
-  );
+  if (!isRecord(value)) {
+    return false;
+  }
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== 1 || keys[0] !== "deniedRegions") {
+    return false;
+  }
+  for (const key in value) {
+    if (key !== "deniedRegions") {
+      return false;
+    }
+  }
+  const regions = value.deniedRegions;
+  if (!Array.isArray(regions) || regions.length === 0) {
+    return false;
+  }
+  const seen = new Set<string>();
+  for (const region of regions) {
+    if (typeof region !== "string") {
+      return false;
+    }
+    const normalized = region.trim().toUpperCase();
+    if (!normalized || seen.has(normalized)) {
+      return false;
+    }
+    seen.add(normalized);
+  }
+  return true;
 }
 
 function normalizeMappingValue(value: unknown): ConsentModeMappingValue | null {
@@ -102,7 +123,12 @@ function normalizeMapping(
     ...DEFAULT_MAPPING,
   };
   for (const signal of SIGNALS) {
-    if (value[signal] === undefined) continue;
+    if (
+      !Reflect.apply(Object.prototype.hasOwnProperty, value, [signal]) ||
+      value[signal] === undefined
+    ) {
+      continue;
+    }
     const normalized = normalizeMappingValue(value[signal]);
     if (normalized === null) {
       return null;

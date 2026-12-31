@@ -49,6 +49,15 @@ function restorableSource(value: string | null): string | null {
   }
 }
 
+function isTrustedScriptUrl(value: unknown): boolean {
+  const tt = (
+    globalThis as {
+      trustedTypes?: { isScriptURL?: (candidate: unknown) => boolean };
+    }
+  ).trustedTypes;
+  return typeof tt?.isScriptURL === "function" && tt.isScriptURL(value);
+}
+
 interface GatedEntry {
   kind: GatedKind;
   element: HTMLElement;
@@ -251,8 +260,35 @@ export class BlockingController {
       // common. Rejecting non-strings here would fail open on exactly the
       // most hardened pages.
       const href = String(url);
-      if (script.hasAttribute("data-cmp-category")) {
-        return false;
+      const rawCategory = script.getAttribute("data-cmp-category");
+      const existingCategory = rawCategory !== null ? rawCategory.trim() : "";
+      if (existingCategory !== "") {
+        const rawService = script.getAttribute("data-cmp-service");
+        const existingService =
+          rawService !== null && rawService.trim() !== ""
+            ? rawService.trim()
+            : null;
+        if (this.granted(existingCategory, existingService)) {
+          return false;
+        }
+        // Preserve existing data-cmp-category / data-cmp-service (never remap),
+        // and avoid overwriting a pre-existing data-cmp-type (e.g. module gate).
+        const currentType = script.getAttribute("type");
+        if (currentType !== "text/plain") {
+          if (
+            !script.hasAttribute("data-cmp-type") &&
+            currentType !== null &&
+            currentType.trim() !== ""
+          ) {
+            nativeSetAttribute.call(script, "data-cmp-type", currentType);
+          }
+          script.type = "text/plain";
+        }
+        nativeSetAttribute.call(script, "data-cmp-src", href);
+        if (this.scanned && script.isConnected) {
+          this.track(script);
+        }
+        return true;
       }
       const match = blocklist.find((candidate) =>
         href.includes(candidate.pattern),
@@ -294,8 +330,15 @@ export class BlockingController {
       nativeSet === undefined
         ? undefined
         : function (this: HTMLScriptElement, value: string): void {
-            if (!gate(this, value)) {
+            if (!(this instanceof HTMLScriptElement)) {
               nativeSet.call(this, value);
+              return;
+            }
+            const forward: unknown = isTrustedScriptUrl(value)
+              ? value
+              : String(value);
+            if (!gate(this, forward)) {
+              nativeSet.call(this, forward as string);
             }
           };
     if (descriptor !== undefined && patchedSet !== undefined) {
@@ -310,13 +353,22 @@ export class BlockingController {
       name: string,
       value: string,
     ): void {
-      if (
-        name.toLowerCase() === "src" &&
-        gate(this as HTMLScriptElement, value)
-      ) {
+      if (!(this instanceof HTMLScriptElement)) {
+        nativeSetAttribute.call(this, name, value);
         return;
       }
-      nativeSetAttribute.call(this, name, value);
+      const attrName = String(name);
+      if (attrName.toLowerCase() === "src") {
+        const forward: unknown = isTrustedScriptUrl(value)
+          ? value
+          : String(value);
+        if (gate(this, forward)) {
+          return;
+        }
+        nativeSetAttribute.call(this, attrName, forward as string);
+        return;
+      }
+      nativeSetAttribute.call(this, attrName, value);
     };
     prototype.setAttribute = patchedSetAttribute;
 
@@ -336,13 +388,19 @@ export class BlockingController {
             continue;
           }
           const element = node as Element;
+          if (element.tagName === "SCRIPT") {
+            if (element.matches(SCRIPT_GATE)) {
+              added = this.track(element as HTMLElement) !== null || added;
+              continue;
+            }
+          }
+          if (element.firstElementChild === null) {
+            continue;
+          }
           // Descendants of an inserted node are not reported separately, and a
           // gate appended to a detached container is only registrable once
           // that container enters the document.
-          const gates = element.matches(SCRIPT_GATE)
-            ? [element]
-            : element.querySelectorAll(SCRIPT_GATE);
-          for (const found of gates) {
+          for (const found of element.querySelectorAll(SCRIPT_GATE)) {
             added = this.track(found as HTMLElement) !== null || added;
           }
         }
@@ -506,7 +564,12 @@ export class BlockingController {
     // A net-produced gate keeps its URL in `data-cmp-src`, so both are external.
     const source =
       original.getAttribute("src") ?? original.getAttribute("data-cmp-src");
-    const inline = source === null;
+    // Fail closed without inserting an empty tag or awaiting events that never
+    // fire (and without leaving `entry.executed = true` for reloadOnWithdraw).
+    if (source !== null && !script.hasAttribute("src")) {
+      return Promise.resolve();
+    }
+    const inline = !script.hasAttribute("src");
     if (inline) {
       script.textContent = original.textContent;
     }
@@ -551,6 +614,8 @@ export class BlockingController {
 
   private reveal(entry: GatedEntry): void {
     entry.revealed = true;
+    const restoreFocus =
+      entry.placeholder?.contains(document.activeElement) ?? false;
     entry.placeholder?.remove();
     entry.placeholder = null;
     entry.element.hidden = false;
@@ -565,6 +630,22 @@ export class BlockingController {
       if (source !== null) {
         entry.element.setAttribute("src", source);
       }
+    }
+    if (restoreFocus) {
+      if (
+        entry.element.tabIndex < 0 &&
+        !entry.element.hasAttribute("tabindex")
+      ) {
+        entry.element.setAttribute("tabindex", "-1");
+        entry.element.addEventListener(
+          "blur",
+          () => {
+            entry.element.removeAttribute("tabindex");
+          },
+          { once: true },
+        );
+      }
+      entry.element.focus({ preventScroll: true });
     }
   }
 
@@ -590,6 +671,11 @@ export class BlockingController {
   private placeholderFor(entry: GatedEntry): HTMLElement {
     const container = document.createElement("div");
     container.setAttribute("data-libreconsent-placeholder", "");
+    container.setAttribute("role", "region");
+    container.setAttribute(
+      "aria-label",
+      translate(this.config.i18n, "blocked.label"),
+    );
     container.style.cssText = PLACEHOLDER_STYLE;
 
     const notice = document.createElement("p");

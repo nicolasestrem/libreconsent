@@ -60,10 +60,45 @@ function requireNonEmptyString(
   }
 }
 
-function hasOwn(record: object, key: PropertyKey): boolean {
+const DOMAIN_HOST =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+
+function requireCookieDomain(value: unknown, path: string): string {
+  requireNonEmptyString(value, path);
+  const host = value.startsWith(".") ? value.slice(1) : value;
+  if (
+    host.length === 0 ||
+    host.length > 253 ||
+    (value.startsWith(".") && !host.includes(".")) ||
+    !DOMAIN_HOST.test(host)
+  ) {
+    invalid(path, "must be a valid domain name");
+  }
+  return value;
+}
+
+/** Internal own-property check compatible with ES2020 lib and null prototypes. */
+export function hasOwn(record: object, key: PropertyKey): boolean {
   return Reflect.apply(Object.prototype.hasOwnProperty, record, [
     key,
   ]) as boolean;
+}
+
+function rejectExtraKeys(
+  record: object,
+  allowed: readonly string[],
+  path: string,
+): void {
+  for (const key of Reflect.ownKeys(record)) {
+    if (typeof key !== "string" || !allowed.includes(key)) {
+      invalid(`${path}.${String(key)}`, "is not supported");
+    }
+  }
+  for (const key in record) {
+    if (!hasOwn(record, key) && !allowed.includes(key)) {
+      invalid(`${path}.${key}`, "is not supported");
+    }
+  }
 }
 
 function optionalBoolean(value: unknown, path: string): void {
@@ -95,16 +130,7 @@ function normalizeConsentModeMappingValue(
   if (mapping.value !== "denied") {
     invalid(`${path}.value`, 'must be "denied"');
   }
-  for (const key of Reflect.ownKeys(mapping)) {
-    if (key !== "mode" && key !== "value") {
-      invalid(`${path}.${String(key)}`, "is not supported");
-    }
-  }
-  for (const key in mapping) {
-    if (!hasOwn(mapping, key) && key !== "mode" && key !== "value") {
-      invalid(`${path}.${key}`, "is not supported");
-    }
-  }
+  rejectExtraKeys(mapping, ["mode", "value"], path);
 
   return { mode: "fixed", value: "denied" };
 }
@@ -140,15 +166,18 @@ function normalizeRegions(value: unknown, path: string): string[] {
     invalid(path, "must be an array");
   }
   const seen = new Set<string>();
-  return value.map((region, index) => {
+  const normalizedRegions: string[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const region = value[index];
     requireNonEmptyString(region, `${path}[${index}]`);
     const normalized = region.trim().toUpperCase();
     if (seen.has(normalized)) {
       invalid(`${path}[${index}]`, `duplicates region "${normalized}"`);
     }
     seen.add(normalized);
-    return normalized;
-  });
+    normalizedRegions.push(normalized);
+  }
+  return normalizedRegions;
 }
 
 function normalizeCookieRow(
@@ -167,7 +196,7 @@ function normalizeCookieRow(
   };
 
   for (const key of ["provider", "duration", "type"] as const) {
-    const value = row[key];
+    const value = hasOwn(row, key) ? row[key] : undefined;
     if (value !== undefined) {
       requireNonEmptyString(value, `${path}.${key}`);
       referencedKeys.add(value);
@@ -298,15 +327,22 @@ function normalizeDefaults(value: unknown): ConsentModeDefaults {
     return "denied-everywhere";
   }
   requireRecord(value, "consentMode.defaults");
-  if (!("deniedRegions" in value)) {
+  const mapping = value as Record<string, unknown>;
+  if (!hasOwn(mapping, "deniedRegions")) {
     invalid("consentMode.defaults.deniedRegions", "is required");
   }
-  return {
-    deniedRegions: normalizeRegions(
-      value.deniedRegions,
-      "consentMode.defaults.deniedRegions",
-    ),
-  };
+  rejectExtraKeys(mapping, ["deniedRegions"], "consentMode.defaults");
+  if (!Array.isArray(mapping.deniedRegions)) {
+    invalid("consentMode.defaults.deniedRegions", "must be an array");
+  }
+  const deniedRegions = normalizeRegions(
+    mapping.deniedRegions,
+    "consentMode.defaults.deniedRegions",
+  );
+  if (deniedRegions.length === 0) {
+    invalid("consentMode.defaults.deniedRegions", "must not be empty");
+  }
+  return { deniedRegions };
 }
 
 function cloneDictionary(dictionary: Readonly<Dictionary>): Dictionary {
@@ -331,8 +367,8 @@ function normalizeI18n(
     fr: cloneDictionary(fr),
   };
   const defaultDictionary = {
-    ...(reference[defaultLocale] ?? {}),
-    ...(supplied[defaultLocale] ?? {}),
+    ...(hasOwn(reference, defaultLocale) ? reference[defaultLocale] : {}),
+    ...(hasOwn(supplied, defaultLocale) ? supplied[defaultLocale] : {}),
   };
 
   if (Object.keys(defaultDictionary).length === 0) {
@@ -342,7 +378,10 @@ function normalizeI18n(
     );
   }
   for (const key of referencedKeys) {
-    if (typeof defaultDictionary[key] !== "string") {
+    if (
+      !hasOwn(defaultDictionary, key) ||
+      typeof defaultDictionary[key] !== "string"
+    ) {
       invalid(
         `i18n.translations.${defaultLocale}.${key}`,
         "is required by the configured categories or services",
@@ -357,7 +396,7 @@ function normalizeI18n(
   ]);
   const translations: Record<string, Dictionary> = {};
   for (const locale of locales) {
-    const dictionary = supplied[locale];
+    const dictionary = hasOwn(supplied, locale) ? supplied[locale] : undefined;
     if (dictionary !== undefined) {
       requireRecord(dictionary, `i18n.translations.${locale}`);
       for (const [key, value] of Object.entries(dictionary)) {
@@ -366,11 +405,16 @@ function normalizeI18n(
         }
       }
     }
-    translations[locale] = {
-      ...defaultDictionary,
-      ...(reference[locale] ?? {}),
-      ...(dictionary ?? {}),
-    };
+    Object.defineProperty(translations, locale, {
+      value: {
+        ...defaultDictionary,
+        ...(hasOwn(reference, locale) ? reference[locale] : {}),
+        ...(dictionary ?? {}),
+      },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
 
   return {
@@ -493,9 +537,10 @@ export function normalizeConfig(config: CmpConfig): NormalizedCmpConfig {
   }
   const cookieName = config.storage?.cookieName ?? "libreconsent";
   requireNonEmptyString(cookieName, "storage.cookieName");
-  if (config.storage?.domain !== undefined) {
-    requireNonEmptyString(config.storage.domain, "storage.domain");
-  }
+  const domain =
+    config.storage?.domain === undefined
+      ? undefined
+      : requireCookieDomain(config.storage.domain, "storage.domain");
   const expiresDays = config.storage?.expiresDays ?? 365;
   if (
     typeof expiresDays !== "number" ||
@@ -554,7 +599,9 @@ export function normalizeConfig(config: CmpConfig): NormalizedCmpConfig {
     ...DEFAULT_MAPPING,
   };
   for (const signal of SIGNALS) {
-    const mapped = suppliedMapping[signal];
+    const mapped = hasOwn(suppliedMapping, signal)
+      ? suppliedMapping[signal]
+      : undefined;
     if (mapped !== undefined) {
       const normalized = normalizeConsentModeMappingValue(
         mapped,
@@ -622,9 +669,9 @@ export function normalizeConfig(config: CmpConfig): NormalizedCmpConfig {
   }
 
   const storage =
-    config.storage?.domain === undefined
+    domain === undefined
       ? { cookieName, expiresDays, sameSite }
-      : { cookieName, domain: config.storage.domain, expiresDays, sameSite };
+      : { cookieName, domain, expiresDays, sameSite };
 
   const normalized: NormalizedCmpConfig = {
     categories,
@@ -668,7 +715,9 @@ export function sameConfig(
     if (value !== null && typeof value === "object") {
       return Object.fromEntries(
         Object.entries(value)
-          .sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
+          .sort(([leftKey], [rightKey]) =>
+            leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0,
+          )
           .map(([key, nested]) => [key, canonicalize(nested)]),
       );
     }

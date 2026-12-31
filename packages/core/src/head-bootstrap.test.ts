@@ -161,4 +161,81 @@ describe("Consent Mode head bootstrap (CM-1, CM-3)", () => {
       ],
     ]);
   });
+
+  test.each([
+    {},
+    Object.create({ deniedRegions: ["FR"] }),
+    { deniedRegions: undefined },
+    { deniedRegions: [] },
+    { deniedRegions: ["FR"], extra: true },
+    { deniedRegions: ["FR"], [Symbol("x")]: true },
+    Object.assign(Object.create({ inheritedExtra: true }), {
+      deniedRegions: ["FR"],
+    }),
+    { deniedRegions: ["fr", "FR"] },
+    { deniedRegions: new Array(1) },
+    { deniedRegions: ["  "] },
+    { deniedRegions: "FR" },
+  ])("fails closed for malformed regional defaults (%j)", (defaults) => {
+    const target: TestWindow = {
+      libreconsentConsentMode: {
+        enabled: true,
+        defaults,
+      },
+    };
+
+    installConsentModeDefaults(target);
+
+    expect(commands(target)).toEqual([
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "denied",
+          ad_storage: "denied",
+          ad_user_data: "denied",
+          ad_personalization: "denied",
+          wait_for_update: 500,
+        },
+      ],
+    ]);
+  });
+
+  test("ignores inherited signal entries in standalone mapping", () => {
+    const mapping = Object.create({ ad_storage: { mode: "bad" } });
+    const target: TestWindow = {
+      libreconsentConsentMode: {
+        enabled: true,
+        defaults: { deniedRegions: ["FR"] },
+        mapping,
+      },
+    };
+
+    installConsentModeDefaults(target);
+
+    expect(commands(target)).toEqual([
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "denied",
+          ad_storage: "denied",
+          ad_user_data: "denied",
+          ad_personalization: "denied",
+          wait_for_update: 500,
+          region: ["FR"],
+        },
+      ],
+      [
+        "consent",
+        "default",
+        {
+          analytics_storage: "granted",
+          ad_storage: "granted",
+          ad_user_data: "granted",
+          ad_personalization: "granted",
+        },
+      ],
+    ]);
+  });
 });

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { hasOwn } from "./config";
+import { translate } from "./i18n";
 import {
   type CmpConfig,
   type ConsentApi,
@@ -335,6 +337,180 @@ describe("configuration (CFG-1..7)", () => {
       duration: "cookie.ga.duration",
       type: "cookie.ga.type",
     });
+  });
+
+  test.each([
+    "localhost",
+    "127.0.0.1",
+    "example.com",
+    ".example.com",
+    "sub.example.test",
+    "xn--bcher-kva.example",
+    "EXAMPLE.COM",
+    `${"a".repeat(63)}.example`,
+  ])("accepts valid storage.domain %s (F-05)", (domain) => {
+    const api = start(baseConfig({ storage: { domain } }));
+    expect(api.getConfig().storage.domain).toBe(domain);
+  });
+
+  test.each([
+    "",
+    "   ",
+    ".",
+    "..",
+    ".localhost",
+    "..example.com",
+    "example.com.",
+    "example..com",
+    "-example.com",
+    "example-.com",
+    "sub.-bad.com",
+    "sub.bad-.com",
+    `${"a".repeat(64)}.example`,
+    `${"a.".repeat(126)}ab`,
+    "example.com; Secure",
+    "example.com\r\nX: 1",
+    ".example.com ",
+    " .example.com",
+    "https://example.com",
+    "example.com/path",
+    "*.example.com",
+    "bad_host.example",
+    "éxample.com",
+    42,
+  ])("rejects invalid storage.domain %j (F-05)", (domain) => {
+    expectConsentError(
+      () =>
+        start(
+          baseConfig({
+            storage: { domain: domain as unknown as string },
+          }),
+        ),
+      "INVALID_CONFIG",
+      "storage.domain",
+    );
+  });
+
+  test.each([
+    {
+      name: "empty object",
+      defaults: {},
+      path: "consentMode.defaults.deniedRegions",
+    },
+    {
+      name: "inherited deniedRegions",
+      defaults: Object.create({ deniedRegions: ["FR"] }),
+      path: "consentMode.defaults.deniedRegions",
+    },
+    {
+      name: "undefined deniedRegions",
+      defaults: { deniedRegions: undefined },
+      path: "consentMode.defaults.deniedRegions",
+    },
+    {
+      name: "empty deniedRegions array",
+      defaults: { deniedRegions: [] },
+      path: "consentMode.defaults.deniedRegions",
+    },
+    {
+      name: "non-array deniedRegions",
+      defaults: { deniedRegions: "FR" },
+      path: "consentMode.defaults.deniedRegions",
+    },
+    {
+      name: "extra own key",
+      defaults: { deniedRegions: ["FR"], extra: true },
+      path: "consentMode.defaults.extra",
+    },
+    {
+      name: "extra symbol key",
+      defaults: { deniedRegions: ["FR"], [Symbol("x")]: true },
+      path: "consentMode.defaults.Symbol(x)",
+    },
+    {
+      name: "inherited extra key",
+      defaults: Object.assign(Object.create({ inheritedExtra: true }), {
+        deniedRegions: ["FR"],
+      }),
+      path: "consentMode.defaults.inheritedExtra",
+    },
+    {
+      name: "duplicate case-insensitive region",
+      defaults: { deniedRegions: ["fr", "FR"] },
+      path: "consentMode.defaults.deniedRegions[1]",
+    },
+    {
+      name: "sparse deniedRegions array",
+      defaults: { deniedRegions: new Array(1) },
+      path: "consentMode.defaults.deniedRegions[0]",
+    },
+  ])(
+    "rejects malformed consentMode.defaults ($name) (F-18)",
+    ({ defaults, path }) => {
+      expectConsentError(
+        () =>
+          start(
+            baseConfig({
+              consentMode: {
+                enabled: true,
+                defaults: defaults as unknown as { deniedRegions: string[] },
+              },
+            }),
+          ),
+        "INVALID_CONFIG",
+        path,
+      );
+    },
+  );
+
+  test.each(["toString", "__proto__"])(
+    "rejects prototype-named default locale %s without reading Object.prototype (F-20)",
+    (locale) => {
+      expectConsentError(
+        () =>
+          start(
+            baseConfig({
+              i18n: { default: locale, translations: {} },
+            }),
+          ),
+        "INVALID_CONFIG",
+        `i18n.translations.${locale}`,
+      );
+      try {
+        start(baseConfig({ i18n: { default: locale, translations: {} } }));
+      } catch (error) {
+        expect((error as Error).message).toContain(
+          "must provide the default locale dictionary",
+        );
+      }
+    },
+  );
+
+  test("defines own __proto__ locale dictionary without mutating prototype and guards translate() (F-20)", async () => {
+    const translations = JSON.parse(JSON.stringify({})) as Record<
+      string,
+      Record<string, string>
+    >;
+    Object.defineProperty(translations, "__proto__", {
+      value: { ...en, ...dictionary },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    const api = start(
+      baseConfig({
+        i18n: { default: "__proto__", translations },
+      }),
+    );
+    await waitForReady(api);
+
+    const normalizedI18n = api.getConfig().i18n;
+    expect(Object.getPrototypeOf(normalizedI18n.translations)).toBe(
+      Object.prototype,
+    );
+    expect(hasOwn(normalizedI18n.translations, "__proto__")).toBe(true);
+    expect(translate(normalizedI18n, "toString")).toBe("toString");
+    expect(translate(normalizedI18n, "__proto__")).toBe("__proto__");
   });
 
   test("normalizes and deeply freezes exact fixed-denied signal mappings", async () => {
@@ -1934,6 +2110,166 @@ describe("storage, expiry, and revision handling (CORE-5, CORE-8..11)", () => {
       updatedAt: "2026-07-26T12:00:00.000Z",
       categories: expect.objectContaining({ analytics: false }),
     });
+  });
+
+  test("keeps stored decisions updated up to 24h in the future and expires beyond 24h (F-19, F-08)", async () => {
+    vi.useFakeTimers();
+    const baseTime = Date.parse("2026-07-26T12:00:00.000Z");
+    vi.setSystemTime(baseTime);
+    const cookieDescriptor = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "cookie",
+    );
+    const writes: string[] = [];
+    const cookieSetter = vi
+      .spyOn(document, "cookie", "set")
+      .mockImplementation((value: string) => {
+        writes.push(value);
+        cookieDescriptor?.set?.call(document, value);
+      });
+
+    const atLimit = storedState({
+      updatedAt: new Date(baseTime + DAY).toISOString(),
+    });
+    window.localStorage.setItem("libreconsent", encodeState(atLimit));
+    const okApi = start(baseConfig());
+    const okReady = await waitForReady(okApi);
+    expect(okReady.reason).toBe("restored");
+    okApi.reset();
+    writes.length = 0;
+
+    for (const offset of [DAY + 1, 365 * DAY]) {
+      window.localStorage.clear();
+      clearAllCookies();
+      writes.length = 0;
+      const future = storedState({
+        updatedAt: new Date(baseTime + offset).toISOString(),
+      });
+      window.localStorage.setItem("libreconsent", encodeState(future));
+      const expiredApi = start(baseConfig());
+      const expiredReady = await waitForReady(expiredApi);
+
+      expect(expiredReady).toEqual({
+        reason: "expired",
+        consent: null,
+        region: null,
+      });
+      expect(expiredApi.getConsent()).toBeNull();
+      expect(writes).toEqual([]);
+      expiredApi.reset();
+    }
+    cookieSetter.mockRestore();
+  });
+
+  test("does not reconcile expired, lower-revision, or higher-revision stored records (F-08)", async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+    const expiredCookie = storedState({
+      createdAt: new Date(Date.now() - 10 * DAY).toISOString(),
+      updatedAt: new Date(Date.now() - 2 * DAY).toISOString(),
+    });
+    setDocumentCookie(`libreconsent=${encodeState(expiredCookie)}; Path=/`);
+    const expiredApi = start(baseConfig({ storage: { expiresDays: 1 } }));
+    const expiredReady = await waitForReady(expiredApi);
+    expect(expiredReady.reason).toBe("expired");
+    expect(window.localStorage.getItem("libreconsent")).toBeNull();
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expiredApi.reset();
+
+    clearAllCookies();
+    window.localStorage.clear();
+    setItemSpy.mockClear();
+    const expiredUsCookie = storedState({
+      createdAt: new Date(Date.now() - 10 * DAY).toISOString(),
+      updatedAt: new Date(Date.now() - 2 * DAY).toISOString(),
+      categories: { necessary: true, analytics: true, marketing: false },
+      services: { ga: true, amp: false, ads: false },
+    });
+    setDocumentCookie(`libreconsent=${encodeState(expiredUsCookie)}; Path=/`);
+    const usExpiredApi = start(
+      baseConfig({
+        storage: { expiresDays: 1 },
+        usPrivacy: { enabled: true },
+        resolveRegion: async () => "US-CA",
+      }),
+    );
+    const usExpiredReady = await waitForReady(usExpiredApi);
+    expect(usExpiredReady.reason).toBe("expired");
+    expect(usExpiredReady.consent).toMatchObject({
+      implied: true,
+      categories: { analytics: true, marketing: false },
+    });
+    expect(window.localStorage.getItem("libreconsent")).toBeNull();
+    expect(setItemSpy).not.toHaveBeenCalled();
+    usExpiredApi.reset();
+
+    clearAllCookies();
+    window.localStorage.clear();
+    const cookieDescriptor = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "cookie",
+    );
+    const cookieWrites: string[] = [];
+    const cookieSpy = vi
+      .spyOn(document, "cookie", "set")
+      .mockImplementation((value: string) => {
+        cookieWrites.push(value);
+        cookieDescriptor?.set?.call(document, value);
+      });
+    const lowerRev = storedState({ revision: 1 });
+    window.localStorage.setItem("libreconsent", encodeState(lowerRev));
+    const revApi = start(baseConfig({ revision: 2 }));
+    const revReady = await waitForReady(revApi);
+    expect(revReady.reason).toBe("revision");
+    expect(revReady.prefill?.categories.analytics).toBe(true);
+    expect(cookieWrites).toEqual([]);
+    cookieSpy.mockRestore();
+    revApi.reset();
+
+    clearAllCookies();
+    window.localStorage.clear();
+    setItemSpy.mockClear();
+    const higherRev = storedState({ revision: 5 });
+    setDocumentCookie(`libreconsent=${encodeState(higherRev)}; Path=/`);
+    const aheadApi = start(baseConfig({ revision: 1 }));
+    const aheadReady = await waitForReady(aheadApi);
+    expect(aheadReady.reason).toBe("new");
+    expect(window.localStorage.getItem("libreconsent")).toBeNull();
+    expect(setItemSpy).not.toHaveBeenCalled();
+    aheadApi.reset();
+  });
+
+  test("treats missing prototype-named category in stored JSON as false (F-20)", async () => {
+    const config = baseConfig({
+      categories: [
+        {
+          id: "toString",
+          label: "category.analytics.label",
+          description: "category.analytics.description",
+        },
+        {
+          id: "marketing",
+          label: "category.marketing.label",
+          description: "category.marketing.description",
+        },
+      ],
+      consentMode: {
+        enabled: true,
+        mapping: {
+          analytics_storage: "toString",
+        },
+      },
+    });
+    const saved = storedState({
+      categories: { necessary: true, marketing: false },
+      services: {},
+    });
+    window.localStorage.setItem("libreconsent", encodeState(saved));
+
+    const api = start(config);
+    const ready = await waitForReady(api);
+
+    expect(ready.reason).toBe("restored");
+    expect(api.getConsent()?.categories.toString).toBe(false);
   });
 
   test("makes lower-revision consent inactive and exposes sanitized prefill", async () => {

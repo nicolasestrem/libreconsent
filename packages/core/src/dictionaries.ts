@@ -14,6 +14,7 @@ export const en: Readonly<Dictionary> = Object.freeze({
   "ui.save": "Save choices",
   "blocked.notice": "This content is blocked until you give consent.",
   "blocked.accept": "Accept and load",
+  "blocked.label": "Blocked content",
 });
 
 /**
@@ -30,4 +31,5 @@ export const fr: Readonly<Dictionary> = Object.freeze({
   "blocked.notice":
     "Ce contenu est bloqué tant que vous n'avez pas donné votre consentement.",
   "blocked.accept": "Accepter et charger",
+  "blocked.label": "Contenu bloqué",
 });

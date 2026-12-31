@@ -38,6 +38,7 @@ export type { ConsentErrorCode } from "./errors";
 export { ConsentError } from "./errors";
 export type {
   BlockingConfig,
+  BlocklistEntry,
   CategoryConfig,
   CmpConfig,
   ConsentApi,

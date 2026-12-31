@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { hasOwn } from "./config";
 import type { NormalizedCmpConfig } from "./types";
 
 /**
@@ -13,5 +14,8 @@ export function translate(
   i18n: NormalizedCmpConfig["i18n"],
   key: string,
 ): string {
-  return i18n.translations[i18n.default]?.[key] ?? key;
+  const dictionary = hasOwn(i18n.translations, i18n.default)
+    ? i18n.translations[i18n.default]
+    : undefined;
+  return dictionary && hasOwn(dictionary, key) ? (dictionary[key] ?? key) : key;
 }
