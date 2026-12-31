@@ -3,8 +3,7 @@
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "libreconsent-worker-log-test-local",
   "main": "src/index.ts",
-  "compatibility_date": "2026-07-27",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_date": "2026-12-17",
   "vars": {
     "ALLOWED_ORIGINS": "https://app.example.test",
     "AUDIT_BEARER_TOKEN": "local-test-bearer-token",

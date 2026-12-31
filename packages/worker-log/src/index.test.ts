@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import worker from "./index";
 
 const ORIGIN = "https://app.example.test";
 const TOKEN = "local-test-bearer-token";
 const CONSENT_ID = "550e8400-e29b-41d4-a716-446655440000";
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const MIN_WINDOW_REMAINING_MS = 15_000;
 
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM consent_receipts").run();
@@ -43,6 +45,23 @@ function post(
         ...headers,
       },
       body: JSON.stringify(body),
+    }),
+  );
+}
+
+function postRaw(
+  body: BodyInit | null,
+  headers: Record<string, string> = {},
+): Promise<Response> {
+  return dispatch(
+    new Request("https://worker.example.test/receipt", {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "application/json",
+        ...headers,
+      },
+      body,
     }),
   );
 }
@@ -90,6 +109,16 @@ describe("D1 migration", () => {
 });
 
 describe("POST /receipt", () => {
+  let cancelActiveRequestLoop: (() => void) | undefined;
+  let activeRequestLoop: Promise<void> | undefined;
+
+  afterEach(async () => {
+    cancelActiveRequestLoop?.();
+    await activeRequestLoop?.catch(() => undefined);
+    cancelActiveRequestLoop = undefined;
+    activeRequestLoop = undefined;
+  });
+
   test("rejects missing, null, and unlisted origins without CORS", async () => {
     for (const origin of [undefined, "null", "https://other.example.test"]) {
       const headers = new Headers({ "content-type": "application/json" });
@@ -187,15 +216,209 @@ describe("POST /receipt", () => {
     expect(stored).not.toHaveProperty("fingerprint");
   });
 
-  test("limits each Origin and consent ID to 30 requests per minute", async () => {
-    const id = "8d41ad4e-32de-4e5b-9c88-a279bb5ee30a";
-    const statuses: number[] = [];
-    for (let index = 0; index < 31; index += 1) {
-      statuses.push((await post(receipt({ consentId: id }))).status);
-    }
-    expect(statuses.slice(0, 30)).toEqual(Array(30).fill(201));
-    expect(statuses[30]).toBe(429);
+  test.each([
+    ["invalid lead byte 0xff", new Uint8Array([0x7b, 0x22, 0xff, 0x22, 0x7d])],
+    [
+      "truncated 3-byte sequence",
+      new Uint8Array([0x7b, 0x22, 0xe0, 0xa4, 0x22, 0x7d]),
+    ],
+    ["overlong encoding", new Uint8Array([0x7b, 0x22, 0xc0, 0xaf, 0x22, 0x7d])],
+    [
+      "lone surrogate",
+      new Uint8Array([0x7b, 0x22, 0xed, 0xa0, 0x80, 0x22, 0x7d]),
+    ],
+  ])("rejects invalid UTF-8 body (%s)", async (_name, bytes) => {
+    const response = await postRaw(bytes);
+    expect(response.status).toBe(400);
+    expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({
+      error: "Request body must be valid UTF-8.",
+    });
   });
+
+  test("accepts valid multibyte UTF-8 JSON", async () => {
+    const response = await post(receipt({ categories: { préférence: true } }));
+    expect(response.status).toBe(201);
+  });
+
+  test.each([
+    ["empty string", ""],
+    ["spaces only", "   "],
+    ["non-numeric", "abc"],
+    ["negative", "-1"],
+    ["leading plus", "+10"],
+    ["hexadecimal", "0x10"],
+    ["exponent", "1e2"],
+    ["decimal", "12.3"],
+    ["conflicting duplicates", "123, 456"],
+    ["trailing empty list item", "123, "],
+    ["form feed whitespace", "\f123"],
+    ["oversized conflicting with small", "16385, 100"],
+    ["huge conflicting with small", "99999999999999999999, 1"],
+  ])("rejects malformed Content-Length (%s) with 400", async (_name, value) => {
+    const payload = JSON.stringify(receipt());
+    const response = await postRaw(payload, { "content-length": value });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({
+      error: "Content-Length header is invalid.",
+    });
+  });
+
+  test("accepts consistent duplicate Content-Length values", async () => {
+    const payload = JSON.stringify(receipt());
+    const byteLen = new TextEncoder().encode(payload).byteLength;
+    for (const value of [`${byteLen}, ${byteLen}`, `0${byteLen}, ${byteLen}`]) {
+      const response = await postRaw(payload, { "content-length": value });
+      expect(response.status).toBe(201);
+    }
+  });
+
+  test.each([
+    ["just over limit", "16385"],
+    ["consistent oversized duplicates", "16385, 16385"],
+    ["beyond MAX_SAFE_INTEGER", "99999999999999999999"],
+    ["overflowing to Infinity", "9".repeat(400)],
+  ])("rejects oversized Content-Length (%s) with 413", async (_name, value) => {
+    const response = await postRaw(JSON.stringify(receipt()), {
+      "content-length": value,
+    });
+    expect(response.status).toBe(413);
+    expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("rejects spoofed mismatched Content-Length and enforces streaming cap", async () => {
+    const payload = JSON.stringify(receipt());
+    const byteLen = new TextEncoder().encode(payload).byteLength;
+
+    const tooSmall = await postRaw(payload, { "content-length": "10" });
+    expect(tooSmall.status).toBe(400);
+    expect(tooSmall.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    await expect(tooSmall.json()).resolves.toEqual({
+      error: "Content-Length does not match request body length.",
+    });
+
+    const tooLarge = await postRaw(payload, {
+      "content-length": String(byteLen + 10),
+    });
+    expect(tooLarge.status).toBe(400);
+    expect(tooLarge.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    await expect(tooLarge.json()).resolves.toEqual({
+      error: "Content-Length does not match request body length.",
+    });
+
+    const spoofedOversized = await postRaw(
+      JSON.stringify({ ...receipt(), padding: "x".repeat(16 * 1024) }),
+      { "content-length": "10" },
+    );
+    expect(spoofedOversized.status).toBe(413);
+    expect(spoofedOversized.headers.get("access-control-allow-origin")).toBe(
+      ORIGIN,
+    );
+  });
+
+  test("accepts an exact 16 KiB body and rejects oversized streamed or multibyte bodies", async () => {
+    const exact = JSON.stringify(receipt()).padEnd(16 * 1024, " ");
+    expect(new TextEncoder().encode(exact).byteLength).toBe(16 * 1024);
+    expect((await postRaw(exact)).status).toBe(201);
+
+    const streamed = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(8 * 1024).fill(0x20));
+        controller.enqueue(new Uint8Array(8 * 1024 + 1).fill(0x20));
+        controller.close();
+      },
+    });
+    expect((await postRaw(streamed)).status).toBe(413);
+
+    const multibytePayload = JSON.stringify(
+      receipt({ categories: { ["é".repeat(8200)]: true } }),
+    );
+    expect(multibytePayload.length).toBeLessThan(16 * 1024);
+    expect(
+      new TextEncoder().encode(multibytePayload).byteLength,
+    ).toBeGreaterThan(16 * 1024);
+    expect((await postRaw(multibytePayload)).status).toBe(413);
+  });
+
+  test("rejects Content-Length 0 with a missing body", async () => {
+    const response = await postRaw(null, { "content-length": "0" });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("limits each Origin and consent ID to 30 requests per minute", async () => {
+    let cancelled = false;
+    let cancelSleep: (() => void) | undefined;
+    cancelActiveRequestLoop = () => {
+      cancelled = true;
+      cancelSleep?.();
+    };
+
+    const waitForSafeWindow = (): Promise<void> => {
+      const remaining =
+        RATE_LIMIT_WINDOW_MS - (Date.now() % RATE_LIMIT_WINDOW_MS);
+      if (remaining >= MIN_WINDOW_REMAINING_MS) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          cancelSleep = undefined;
+          resolve();
+        }, remaining + 50);
+        cancelSleep = () => {
+          clearTimeout(timer);
+          cancelSleep = undefined;
+          resolve();
+        };
+      });
+    };
+
+    let result:
+      | { windowStart: number; windowEnd: number; statuses: number[] }
+      | undefined;
+
+    const run = async (): Promise<void> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await waitForSafeWindow();
+        if (cancelled) {
+          return;
+        }
+        const id =
+          attempt === 0
+            ? "8d41ad4e-32de-4e5b-9c88-a279bb5ee30a"
+            : crypto.randomUUID();
+        const windowStart = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS);
+        const statuses: number[] = [];
+        for (let index = 0; index < 31; index += 1) {
+          if (cancelled) {
+            return;
+          }
+          statuses.push((await post(receipt({ consentId: id }))).status);
+        }
+        const windowEnd = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS);
+        if (attempt === 0 && windowEnd !== windowStart) {
+          continue;
+        }
+        result = { windowStart, windowEnd, statuses };
+        return;
+      }
+    };
+
+    activeRequestLoop = run();
+    await activeRequestLoop;
+
+    if (!result) {
+      throw new Error("Rate limit test cancelled before completion.");
+    }
+    expect(result.windowEnd).toBe(result.windowStart);
+    expect(result.statuses.slice(0, 30)).toEqual(Array(30).fill(201));
+    expect(result.statuses[30]).toBe(429);
+  }, 45_000);
 });
 
 describe("GET /receipts/:consentId", () => {
@@ -211,6 +434,83 @@ describe("GET /receipts/:consentId", () => {
 
   test("rejects a malformed consent ID after authorization", async () => {
     expect((await get("not-a-uuid")).status).toBe(400);
+  });
+
+  test.each(["%E0%A4%A", "%", "%ZZ"])(
+    "returns 401 before decoding malformed percent-encoding (%s)",
+    async (segment) => {
+      const missingAuth = await dispatch(
+        new Request(`https://worker.example.test/receipts/${segment}`),
+      );
+      const wrongAuth = await dispatch(
+        new Request(`https://worker.example.test/receipts/${segment}`, {
+          headers: { authorization: "Bearer wrong-token" },
+        }),
+      );
+      for (const response of [missingAuth, wrongAuth]) {
+        expect(response.status).toBe(401);
+        expect(response.headers.get("access-control-allow-origin")).toBeNull();
+        expect(response.headers.get("cache-control")).toBe("no-store");
+      }
+    },
+  );
+
+  test.each([
+    "%E0%A4%A",
+    "%",
+    "%2",
+    "%ZZ",
+    "%c0%af",
+    "%2F",
+    "%2f",
+    "%25",
+    "%252F",
+    "%C3%A9",
+  ])(
+    "returns 400 for authenticated malformed or non-UUID encoding (%s)",
+    async (segment) => {
+      const response = await dispatch(
+        new Request(`https://worker.example.test/receipts/${segment}`, {
+          headers: { authorization: `Bearer ${TOKEN}` },
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    },
+  );
+
+  test("handles encoded valid UUIDv4, trailing slashes, empty segment, and POST on malformed path", async () => {
+    const encodedValid = await dispatch(
+      new Request(
+        "https://worker.example.test/receipts/550e8400-e29b-41d4-a716-44665544000%30",
+        {
+          headers: { authorization: `Bearer ${TOKEN}` },
+        },
+      ),
+    );
+    expect(encodedValid.status).toBe(200);
+
+    const trailingSlash = await dispatch(
+      new Request(`https://worker.example.test/receipts/${CONSENT_ID}/`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      }),
+    );
+    expect(trailingSlash.status).toBe(404);
+
+    const emptySegment = await dispatch(
+      new Request("https://worker.example.test/receipts/", {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      }),
+    );
+    expect(emptySegment.status).toBe(404);
+
+    const postMalformed = await dispatch(
+      new Request("https://worker.example.test/receipts/%E0%A4%A", {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      }),
+    );
+    expect(postMalformed.status).toBe(404);
   });
 
   test("returns an empty trail for an unknown consent ID", async () => {

@@ -68,7 +68,8 @@ export interface BridgeFallbackApi {
  */
 export interface BridgeConfig {
   /**
-   * Positive integer deadline for successful listener confirmation.
+   * Positive integer deadline for successful listener confirmation
+   * (1 to 2147483647 ms).
    *
    * The deadline is absolute from initialization and defaults to 3000 ms.
    */
@@ -180,6 +181,8 @@ declare global {
   }
 }
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 const DEFAULT_MAPPING_DATA: Record<string, PurposeMapping> = {
   analytics: { purposes: [1, 7, 8, 9, 10], match: "all" },
   marketing: { purposes: [1, 2, 3, 4], match: "all" },
@@ -209,9 +212,13 @@ function normalizeConfig(config: BridgeConfig): NormalizedBridgeConfig {
     invalid("config", "expected an object");
   }
 
-  const timeoutMs = config.timeoutMs ?? 3000;
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
-    invalid("timeoutMs", "expected a positive integer");
+  const timeoutMs = config.timeoutMs === undefined ? 3000 : config.timeoutMs;
+  if (
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs <= 0 ||
+    timeoutMs > MAX_TIMEOUT_MS
+  ) {
+    invalid("timeoutMs", `expected an integer from 1 to ${MAX_TIMEOUT_MS}`);
   }
   if (config.fallback !== undefined && typeof config.fallback !== "function") {
     invalid("fallback", "expected a function");
@@ -275,6 +282,10 @@ function normalizeConfig(config: BridgeConfig): NormalizedBridgeConfig {
   });
 }
 
+function compareKeys(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function sameConfig(
   first: NormalizedBridgeConfig,
   second: NormalizedBridgeConfig,
@@ -285,8 +296,12 @@ function sameConfig(
   ) {
     return false;
   }
-  const firstEntries = Object.entries(first.purposeMapping).sort();
-  const secondEntries = Object.entries(second.purposeMapping).sort();
+  const firstEntries = Object.entries(first.purposeMapping).sort(([a], [b]) =>
+    compareKeys(a, b),
+  );
+  const secondEntries = Object.entries(second.purposeMapping).sort(([a], [b]) =>
+    compareKeys(a, b),
+  );
   return (
     firstEntries.length === secondEntries.length &&
     firstEntries.every(([id, mapping], index) => {
@@ -334,10 +349,10 @@ function validBooleanRecord(value: unknown): value is Record<string, boolean> {
 
 function stateFingerprint(state: BridgeConsentState): string {
   const categories = Object.entries(state.categories).sort(([a], [b]) =>
-    a.localeCompare(b),
+    compareKeys(a, b),
   );
   const services = Object.entries(state.services).sort(([a], [b]) =>
-    a.localeCompare(b),
+    compareKeys(a, b),
   );
   return JSON.stringify([
     state.source,
