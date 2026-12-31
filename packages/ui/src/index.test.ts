@@ -11,6 +11,7 @@ import { activeElement, focusable, trapFocus } from "./focus";
 import { hasOwn } from "./i18n";
 import { type FabPosition, mount, type UiHandle, uiFr } from "./index";
 import type { UiOptions } from "./options";
+import { styles } from "./styles";
 
 const HOSTILE_LABEL = '<img src=x onerror="alert(1)">';
 
@@ -752,6 +753,110 @@ describe("preferences second layer (UI-2, UI-7, CORE-6)", () => {
         : undefined,
     ).toBe(true);
   });
+
+  test("generates distinct DOM IDs for whitespace, underscore, and repeated-space category and service IDs", async () => {
+    await render(
+      baseConfig({
+        categories: [
+          {
+            id: "a b",
+            label: "category.space.label",
+            description: "category.analytics.description",
+          },
+          {
+            id: "a_b",
+            label: "category.underscore.label",
+            description: "category.analytics.description",
+          },
+          {
+            id: "a  b",
+            label: "category.double.label",
+            description: "category.analytics.description",
+          },
+          {
+            id: "analytics",
+            label: "category.analytics.label",
+            description: "category.analytics.description",
+            services: [
+              {
+                id: "x y",
+                label: "service.space.label",
+                cookies: [{ name: "c_space", purpose: "cookie.ga.purpose" }],
+              },
+              {
+                id: "x_y",
+                label: "service.underscore.label",
+                cookies: [
+                  { name: "c_underscore", purpose: "cookie.gid.purpose" },
+                ],
+              },
+            ],
+          },
+        ],
+        i18n: {
+          default: "en",
+          translations: {
+            en: {
+              ...dictionary,
+              "category.space.label": "Cat Space",
+              "category.underscore.label": "Cat Underscore",
+              "category.double.label": "Cat Double",
+              "service.space.label": "Svc Space",
+              "service.underscore.label": "Svc Underscore",
+            },
+          },
+        },
+      }),
+    );
+    openPreferences();
+
+    const ids = findAll("[id]").map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => !/\s/.test(id))).toBe(true);
+
+    const spaceCheckbox = find<HTMLInputElement>(
+      '[data-lc-category="a b"] input.lc-check',
+    );
+    const underscoreCheckbox = find<HTMLInputElement>(
+      '[data-lc-category="a_b"] input.lc-check',
+    );
+    const doubleCheckbox = find<HTMLInputElement>(
+      '[data-lc-category="a  b"] input.lc-check',
+    );
+    const underscoreLabel = find<HTMLLabelElement>(
+      '[data-lc-category="a_b"] label',
+    );
+    underscoreLabel.click();
+
+    expect(underscoreCheckbox.checked).toBe(true);
+    expect(spaceCheckbox.checked).toBe(false);
+    expect(doubleCheckbox.checked).toBe(false);
+
+    const byId = (id: string): Element | null =>
+      findAll("[id]").find((element) => element.id === id) ?? null;
+
+    const tables = findAll<HTMLTableElement>(
+      '[data-lc-category="analytics"] .lc-table',
+    );
+    expect(tables).toHaveLength(2);
+    const resolvedTableNames = tables.map(
+      (table) => byId(table.getAttribute("aria-labelledby") ?? "")?.textContent,
+    );
+    expect(resolvedTableNames).toEqual(["Svc Space", "Svc Underscore"]);
+
+    const discloses = findAll<HTMLButtonElement>(
+      '[data-lc-category="analytics"] .lc-disclose',
+    );
+    expect(discloses).toHaveLength(2);
+    const panelIds = discloses.map(
+      (button) => button.getAttribute("aria-controls") ?? "",
+    );
+    expect(new Set(panelIds).size).toBe(2);
+    const panelCookies = panelIds.map(
+      (id) => byId(id)?.querySelector("tbody td")?.textContent,
+    );
+    expect(panelCookies).toEqual(["c_space", "c_underscore"]);
+  });
 });
 
 describe("region applicability (UI-2)", () => {
@@ -1235,6 +1340,38 @@ describe("mount lifecycle (UI-6)", () => {
       css.includes(".lc-root [hidden]") &&
         !/(?:^|[}{\n])\s*\[hidden\]\s*[,{]/.test(css),
     ).toBe(true);
+  });
+
+  test("preserves Safari-safe modal centering, box/modal column flex, overflow wrapping, and FAB polish in styles", () => {
+    expect(styles).toMatch(
+      /\.lc-overlay\s*\{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*flex-start;/,
+    );
+    expect(styles).not.toMatch(/\.lc-overlay\s*\{[^}]*align-items:\s*center;/);
+    expect(styles).toMatch(
+      /\.lc-modal,\s*\.lc-banner\[data-layout="modal"\]\s*\{[^}]*margin:\s*auto;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-banner\[data-layout="box"\]\s*\.lc-inner,\s*\.lc-banner\[data-layout="modal"\]\s*\.lc-inner\s*\{[^}]*flex-wrap:\s*nowrap;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-banner\[data-layout="box"\]\s*\.lc-copy,\s*\.lc-banner\[data-layout="modal"\]\s*\.lc-copy\s*\{[^}]*flex:\s*0\s+0\s+auto;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-banner\[data-layout="box"\][^}]*max-block-size:\s*calc\(100dvh - var\(--lc-space\) - max\(var\(--lc-space\), env\(safe-area-inset-bottom, 0px\)\)\);/,
+    );
+    expect(styles).toMatch(
+      /\.lc-group,\s*\.lc-service\s*\{[^}]*min-inline-size:\s*0;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-group-title,\s*\.lc-service-head label,\s*\.lc-service-head span,\s*\.lc-group-desc\s*\{[^}]*overflow-wrap:\s*anywhere;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-fab-label\s*\{[^}]*line-height:\s*calc\(2\.5rem - 4px\);/,
+    );
+    expect(styles).toMatch(
+      /\.lc-fab-label\s*\{[^}]*max-inline-size:\s*calc\(100dvw - 2 \* max\(var\(--lc-fab-inset\), env\(safe-area-inset-left, 0px\), env\(safe-area-inset-right, 0px\)\) - 3\.5rem\);/,
+    );
+    expect(styles).not.toContain(".lc-fab:hover, .lc-fab:focus-visible");
   });
 
   test("mounts into a configured container element", async () => {

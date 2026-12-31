@@ -116,7 +116,7 @@ export class UiController {
     const prefix = `lc${instances}`;
     this.context = {
       t: (key) => translate(dictionary, key),
-      id: (suffix) => `${prefix}-${suffix.replace(/\s+/g, "_")}`,
+      id: (suffix) => `${prefix}-${encodeURIComponent(suffix)}`,
       layout: options.layout,
     };
 

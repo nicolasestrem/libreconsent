@@ -115,7 +115,7 @@ export const styles = `
   inset-inline-start: var(--lc-space);
   max-inline-size: min(26rem, calc(100% - 2 * var(--lc-space)));
   max-block-size: 100%;
-  max-block-size: calc(100dvh - 2 * var(--lc-space));
+  max-block-size: calc(100dvh - var(--lc-space) - max(var(--lc-space), env(safe-area-inset-bottom, 0px)));
   overflow: auto;
   border-radius: var(--lc-radius);
 }
@@ -141,7 +141,12 @@ export const styles = `
 .lc-banner[data-layout="box"] .lc-inner,
 .lc-banner[data-layout="modal"] .lc-inner {
   flex-direction: column;
+  flex-wrap: nowrap;
   align-items: stretch;
+}
+.lc-banner[data-layout="box"] .lc-copy,
+.lc-banner[data-layout="modal"] .lc-copy {
+  flex: 0 0 auto;
 }
 .lc-title { font-size: 1.0625rem; font-weight: 600; }
 .lc-text { color: var(--lc-muted); margin-block-start: 0.25rem; }
@@ -176,10 +181,8 @@ export const styles = `
   z-index: var(--lc-z);
   background: var(--lc-overlay);
   display: flex;
-  align-items: center;
-  align-items: safe center;
-  justify-content: center;
-  justify-content: safe center;
+  align-items: flex-start;
+  justify-content: flex-start;
   padding: var(--lc-space);
   padding: max(var(--lc-space), env(safe-area-inset-top, 0px)) max(var(--lc-space), env(safe-area-inset-right, 0px)) max(var(--lc-space), env(safe-area-inset-bottom, 0px)) max(var(--lc-space), env(safe-area-inset-left, 0px));
   overflow: auto;
@@ -193,6 +196,7 @@ export const styles = `
   flex-direction: column;
   overflow: hidden;
 }
+.lc-modal, .lc-banner[data-layout="modal"] { margin: auto; }
 .lc-modal--narrow { max-inline-size: 28rem; }
 .lc-modal-head {
   display: flex;
@@ -248,6 +252,8 @@ export const styles = `
   padding: 0.125rem 0.625rem;
   flex: none;
 }
+.lc-group, .lc-service { min-inline-size: 0; }
+.lc-group-title, .lc-service-head label, .lc-service-head span, .lc-group-desc { overflow-wrap: anywhere; }
 .lc-group-title, .lc-service-head label { flex: 1; min-inline-size: 0; }
 .lc-group-title label, .lc-service-head label {
   display: flex;
@@ -321,8 +327,8 @@ export const styles = `
   inset-block: 0;
   inset-inline-start: calc(100% + 0.375rem);
   display: block;
-  line-height: calc(2.5rem - 2px);
-  max-inline-size: calc(100dvw - 2 * var(--lc-fab-inset) - 3.5rem);
+  line-height: calc(2.5rem - 4px);
+  max-inline-size: calc(100dvw - 2 * max(var(--lc-fab-inset), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) - 3.5rem);
   overflow: hidden;
   text-overflow: ellipsis;
   padding-inline: 0.875rem;
@@ -382,7 +388,6 @@ export const styles = `
     border-color: CanvasText;
   }
 }
-.lc-fab:hover, .lc-fab:focus-visible { opacity: 1; }
 .lc-fab:focus-visible .lc-fab-label { opacity: 1; }
 /* Only :hover is gated, so a coarse-pointer device with a keyboard attached
    still reveals the label on focus. */

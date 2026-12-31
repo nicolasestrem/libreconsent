@@ -17,7 +17,20 @@ const minifyStylesPlugin: NonNullable<Options["esbuildPlugins"]>[number] = {
         return undefined;
       }
       const source = readFileSync(args.path, "utf8");
-      const match = /export const styles = `([\s\S]*)`;/.exec(source);
+      const exportCount = (source.match(/\bexport const styles\s*=/g) ?? [])
+        .length;
+      if (exportCount !== 1) {
+        return {
+          errors: [
+            {
+              text: `Expected exactly one "export const styles =" declaration in ${args.path}, found ${exportCount}`,
+            },
+          ],
+        };
+      }
+      const match = /^[\s\S]*?\bexport const styles = `([^`]*)`;\s*$/.exec(
+        source,
+      );
       if (!match || match[1] === undefined) {
         return {
           errors: [
@@ -42,10 +55,20 @@ const minifyStylesPlugin: NonNullable<Options["esbuildPlugins"]>[number] = {
         minify: true,
         target: ["safari15.4"],
       });
+      if (result.warnings.length > 0) {
+        return {
+          errors: result.warnings.map((warning) => ({
+            ...warning,
+            text: `CSS minification error in ${args.path}: ${warning.text}`,
+            location: warning.location
+              ? { ...warning.location, file: args.path }
+              : null,
+          })),
+        };
+      }
       return {
-        contents: `export const styles = ${JSON.stringify(result.code)};`,
+        contents: `export const styles = ${JSON.stringify(result.code.trimEnd())};`,
         loader: "js",
-        warnings: result.warnings,
       };
     });
   },
