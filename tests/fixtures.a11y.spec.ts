@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
@@ -14,6 +15,7 @@ const fixtures = [
   "quickstarts/adsense-bridge",
   "quickstarts/us-only-opt-out",
   "demo-site",
+  "theme-studio",
 ] as const;
 
 for (const fixture of fixtures) {
@@ -21,6 +23,9 @@ for (const fixture of fixtures) {
     page,
   }) => {
     await page.goto(`/${fixture}/`);
+    if (fixture === "theme-studio") {
+      await page.locator("[data-lc-banner]").waitFor({ state: "visible" });
+    }
 
     const results = await new AxeBuilder({ page }).analyze();
     const blockingViolations = results.violations.filter(

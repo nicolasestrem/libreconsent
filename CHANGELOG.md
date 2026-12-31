@@ -30,6 +30,13 @@ All notable changes to this project are documented in this file.
 - `// SPDX-License-Identifier: MIT` headers on 18 maintained non-package files
   (9 `scripts/`, 8 `tests/`, `examples/theme-studio/studio.js`) plus
   `scripts/quickstart-assets.test.mjs`.
+- Strict-CSP iframe/placeholder elements in `examples/csp-site` (reusing
+  `/blocking-site/embed.html` under the unchanged `style-src 'self'` policy)
+  and M6 E2E/a11y coverage: `tests/ui-hardening.e2e.spec.ts`,
+  `tests/blocking.e2e.spec.ts` CSP placeholder focus restoration,
+  `tests/ui.e2e.spec.ts` F-12 checkbox/label/table-name checks,
+  `tests/us-privacy.e2e.spec.ts` and `tests/ui.a11y.spec.ts` GPC-honored UI
+  (light/dark), and `theme-studio` in `tests/fixtures.a11y.spec.ts`.
 
 ### Changed
 
@@ -141,6 +148,10 @@ All notable changes to this project are documented in this file.
     `scripts/check-traceability.mjs` (`stripInlineYamlComment`, `pendingStep`
     reset, and balanced-paren test-title verification against
     `specs/TRACEABILITY.md`).
+  - Wrapped `examples/theme-studio` export `.code-block` regions to eliminate
+    `axe-core` `scrollable-region-focusable` and darkened light/dark
+    `--studio-pass`/`--studio-fail` tokens so `.contrast-chip` meets WCAG 2.1 AA
+    (≥ 4.94:1 over 16% `color-mix`).
   - F-29: replaced `JSON.parse(JSON.stringify(...))` with `structuredClone(...)`
     in `examples/bridge-site/index.html` at lines 267 and 350 only (keeping
     `snapshotValue` at line 154 untouched).

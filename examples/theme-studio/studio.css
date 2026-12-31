@@ -9,8 +9,8 @@
   --studio-border: #d5d8de;
   --studio-accent: #1b57d6;
   --studio-accent-fg: #ffffff;
-  --studio-pass: #1a7f37;
-  --studio-fail: #cf222e;
+  --studio-pass: #116329;
+  --studio-fail: #b62324;
   --studio-radius: 10px;
 }
 
@@ -25,7 +25,7 @@
     --studio-accent: #6f9bff;
     --studio-accent-fg: #10131a;
     --studio-pass: #3fb950;
-    --studio-fail: #f85149;
+    --studio-fail: #ff7b72;
   }
 }
 
@@ -434,14 +434,13 @@ input[type="range"] {
   border-radius: 8px;
   background: color-mix(in srgb, var(--studio-fg) 92%, transparent);
   color: color-mix(in srgb, var(--studio-bg) 92%, transparent);
-  overflow: auto;
   font-size: 0.78rem;
   line-height: 1.5;
-  max-block-size: 12rem;
 }
 
 .code-block code {
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 

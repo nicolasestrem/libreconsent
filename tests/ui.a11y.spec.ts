@@ -83,8 +83,8 @@ test("the settings button is accessible with its label revealed (UI-3, UI-5)", a
 }) => {
   await openFixture(page);
   await page.getByRole("button", { name: "Accept all" }).click();
-  // The resting disc sits at reduced opacity and keeps its label hidden, so
-  // auditing it collapsed would never exercise the label's contrast.
+  // The resting disc sits at full opacity (opacity: 1) and keeps its label
+  // hidden, so auditing it collapsed would never exercise the label's contrast.
   const fab = page.getByRole("button", { name: "Cookie settings" });
   await fab.hover();
   await expect(page.locator(".lc-fab-label")).toHaveCSS("opacity", "1");
@@ -142,4 +142,59 @@ test("reduced motion is honored on both layers (UI-3)", async ({ page }) => {
     .evaluate((node) => getComputedStyle(node).transitionDuration);
 
   expect(transitions).toBe("0s");
+});
+
+test.describe("GPC-honored UI accessibility (UI-3, UI-5, US-1)", () => {
+  test.use({ contextOptions: { extraHTTPHeaders: { "Sec-GPC": "1" } } });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`the GPC-honored opt-out dialog and settings button are accessible in the ${scheme} theme (UI-3, UI-5, US-1)`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.addInitScript(() => {
+        Object.defineProperty(Navigator.prototype, "globalPrivacyControl", {
+          configurable: true,
+          get: () => true,
+        });
+      });
+      await page.goto("/us-only-site/");
+      await page.waitForFunction(
+        () =>
+          (window as typeof window & { __lcApi?: unknown }).__lcApi !==
+          undefined,
+      );
+
+      const fab = page.locator('.lc-fab[data-lc-gpc="honored"]');
+      await expect(fab).toBeVisible();
+      await expect(fab).toHaveAttribute(
+        "aria-label",
+        "Cookie settings. Optional cookies allowed. Opt-Out Request Honored (GPC)",
+      );
+      await fab.hover();
+      await expect(page.locator(".lc-fab-label")).toHaveCSS("opacity", "1");
+      expect(await blockingViolations(page)).toEqual([]);
+
+      await page.locator("#do-not-sell").click();
+      const dialog = page.locator("[data-lc-optout]");
+      await expect(dialog).toBeVisible();
+
+      const status = dialog.locator('[role="status"]');
+      await expect(status).toBeVisible();
+      await expect(status).toHaveText(
+        "Opt-Out Request Honored: your Global Privacy Control signal was applied.",
+      );
+      const textId = await dialog.locator(".lc-text").getAttribute("id");
+      const statusId = await status.getAttribute("id");
+      expect(textId).toBeTruthy();
+      expect(statusId).toBeTruthy();
+      const describedBy = (
+        (await dialog.getAttribute("aria-describedby")) ?? ""
+      ).split(/\s+/);
+      expect(describedBy).toContain(textId);
+      expect(describedBy).toContain(statusId);
+
+      expect(await blockingViolations(page)).toEqual([]);
+    });
+  }
 });

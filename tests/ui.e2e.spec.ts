@@ -257,6 +257,72 @@ test("cookie tables disclose per service on demand (UI-2)", async ({
   ).toBeVisible();
 });
 
+test("preferences checkboxes meet target size, toggle via labels, and name cookie tables (UI-2, UI-3)", async ({
+  page,
+}) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "Customize" }).click();
+  await expect(page.locator("[data-lc-preferences]")).toBeVisible();
+
+  const checkboxes = page.locator("[data-lc-preferences] .lc-check");
+  const checkCount = await checkboxes.count();
+  expect(checkCount).toBeGreaterThan(0);
+  for (let i = 0; i < checkCount; i += 1) {
+    const box = await checkboxes.nth(i).boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(24);
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
+  }
+
+  // Readonly necessary category exposes neither checkbox nor label.
+  await expect(
+    page.locator('[data-lc-category="necessary"] input[type=checkbox]'),
+  ).toHaveCount(0);
+  await expect(
+    page.locator('[data-lc-category="necessary"] label'),
+  ).toHaveCount(0);
+
+  const analyticsLabel = page.locator(
+    '[data-lc-category="analytics"] h3 label',
+  );
+  const analyticsCheckbox = page.locator(
+    '[data-lc-category="analytics"] h3 ~ input[type=checkbox]',
+  );
+  const analyticsId = await analyticsCheckbox.getAttribute("id");
+  expect(analyticsId).toBeTruthy();
+  await expect(analyticsLabel).toHaveAttribute("for", analyticsId ?? "");
+  expect(
+    (await analyticsLabel.boundingBox())?.height ?? 0,
+  ).toBeGreaterThanOrEqual(24);
+
+  const ga4Label = page.locator(
+    '[data-lc-category="analytics"] .lc-service-head label',
+  );
+  const ga4Checkbox = page.locator(
+    '[data-lc-category="analytics"] .lc-service-head input[type=checkbox]',
+  );
+  const ga4Id = await ga4Checkbox.getAttribute("id");
+  expect(ga4Id).toBeTruthy();
+  await expect(ga4Label).toHaveAttribute("for", ga4Id ?? "");
+  expect((await ga4Label.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
+    24,
+  );
+
+  await analyticsLabel.click();
+  await expect(analyticsCheckbox).toBeChecked();
+  await expect(ga4Checkbox).toBeChecked();
+
+  await ga4Label.click();
+  await expect(ga4Checkbox).not.toBeChecked();
+  await expect(analyticsCheckbox).not.toBeChecked();
+
+  await page.getByRole("button", { name: "Show cookies" }).first().click();
+  await page.getByRole("button", { name: "Show cookies" }).first().click();
+  await expect(
+    page.getByRole("table", { name: "Google Analytics 4" }),
+  ).toBeVisible();
+  await expect(page.getByRole("table", { name: "Google Ads" })).toBeVisible();
+});
+
 test("re-entry reopens preferences after a decision (UI-5)", async ({
   page,
 }) => {
