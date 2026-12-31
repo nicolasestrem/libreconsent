@@ -170,6 +170,107 @@ describe("workflow supply-chain guardrails", () => {
     ]);
   });
 
+  test("validates sibling keys after sequence-entry block scalars and rejects unclosed quotes", () => {
+    const sha = "11d5960a326750d5838078e36cf38b85af677262";
+    const cases = [
+      {
+        file: ".github/workflows/seq-name-pipe.yml",
+        lines: [
+          "steps:",
+          "  - name: |",
+          "      My checkout step",
+          "    uses: actions/checkout@v4",
+        ],
+        expected: [
+          ".github/workflows/seq-name-pipe.yml:4: remote action must use a full 40-character commit SHA: actions/checkout@v4",
+          ".github/workflows/seq-name-pipe.yml:4: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/seq-name-folded.yml",
+        lines: [
+          "steps:",
+          "  - name: >-",
+          "      Evil step",
+          "    uses: evil/action@main",
+        ],
+        expected: [
+          ".github/workflows/seq-name-folded.yml:4: remote action must use a full 40-character commit SHA: evil/action@main",
+        ],
+      },
+      {
+        file: ".github/workflows/seq-name-missing-cred.yml",
+        lines: [
+          "steps:",
+          "  - name: |",
+          "      Checkout",
+          `    uses: actions/checkout@${sha}`,
+        ],
+        expected: [
+          ".github/workflows/seq-name-missing-cred.yml:4: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/seq-name-cred-true.yml",
+        lines: [
+          "steps:",
+          "  - name: |",
+          "      First line",
+          `    uses: actions/checkout@${sha}`,
+          "    with:",
+          "      persist-credentials: true",
+        ],
+        expected: [
+          ".github/workflows/seq-name-cred-true.yml:4: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/seq-id-pipe.yml",
+        lines: ["steps:", "  - id: |", "      s1", "    uses: evil/action@v1"],
+        expected: [
+          ".github/workflows/seq-id-pipe.yml:4: remote action must use a full 40-character commit SHA: evil/action@v1",
+        ],
+      },
+      {
+        file: ".github/workflows/seq-quoted-run-pipe.yml",
+        lines: [
+          "steps:",
+          '  - "run": |',
+          "      echo hello",
+          "    uses: actions/checkout@v4",
+        ],
+        expected: [
+          ".github/workflows/seq-quoted-run-pipe.yml:4: remote action must use a full 40-character commit SHA: actions/checkout@v4",
+          ".github/workflows/seq-quoted-run-pipe.yml:4: actions/checkout must set persist-credentials: false",
+        ],
+      },
+      {
+        file: ".github/workflows/unclosed-single-quote.yml",
+        lines: [
+          "steps:",
+          `  - uses: 'actions/checkout@${sha}`,
+          "    with:",
+          "      persist-credentials: false",
+        ],
+        expected: [
+          `.github/workflows/unclosed-single-quote.yml:2: remote action must use a full 40-character commit SHA: 'actions/checkout@${sha}`,
+        ],
+      },
+      {
+        file: ".github/workflows/unclosed-double-quote.yml",
+        lines: ["steps:", `  - uses: "actions/checkout@${sha}`],
+        expected: [
+          `.github/workflows/unclosed-double-quote.yml:2: remote action must use a full 40-character commit SHA: "actions/checkout@${sha}`,
+          ".github/workflows/unclosed-double-quote.yml:2: actions/checkout must set persist-credentials: false",
+        ],
+      },
+    ];
+
+    for (const { file, lines, expected } of cases) {
+      expect(validateWorkflow(lines.join("\n"), file), file).toEqual(expected);
+    }
+  });
+
   test("validates the repository workflows", () => {
     expect(validateWorkflowDirectory(repositoryRoot)).toEqual([]);
   });

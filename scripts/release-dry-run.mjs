@@ -13,6 +13,7 @@
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { npmInvocation } from "./npm-invocation.mjs";
 import {
   isPlainObject,
@@ -23,56 +24,88 @@ import {
   sorted,
 } from "./release-config.mjs";
 
-for (const releasePackage of releasePackages) {
-  const packageRoot = path.join(repositoryRoot, releasePackage.directory);
-  const invocation = npmInvocation([
-    "publish",
-    "--dry-run",
-    "--access",
-    "public",
-    "--json",
-  ]);
-  const output = execFileSync(invocation.command, invocation.args, {
-    cwd: packageRoot,
-    encoding: "utf8",
-    maxBuffer: 20 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+/**
+ * Parse and validate an `npm publish --dry-run --json` result across both
+ * npm <= 11 (flat object) and npm >= 12 (`{ [releasePackage.name]: obj }`).
+ *
+ * @param {string} output Captured stdout from `npm publish --dry-run --json`.
+ * @param {{ name: string, files: string[] }} releasePackage Expected release contract entry.
+ * @param {string} [expectedVersion] Expected package version.
+ * @returns {Record<string, unknown>} Validated publish dry-run payload.
+ */
+export function parseNpmPublishDryRunResult(
+  output,
+  releasePackage,
+  expectedVersion = RELEASE_VERSION,
+) {
+  const errorMessage = `${releasePackage.name}: npm publish dry-run JSON was incomplete or inconsistent`;
   const parsed = parseTrailingJson(
     output,
     releasePackage.name,
     "npm publish output was not JSON",
   );
-  const result =
-    isPlainObject(parsed) &&
-    Object.hasOwn(parsed, releasePackage.name) &&
-    isPlainObject(parsed[releasePackage.name])
-      ? parsed[releasePackage.name]
-      : parsed;
-  if (!isPlainObject(result)) {
-    throw new Error(
-      `${releasePackage.name}: npm publish dry-run JSON was incomplete or inconsistent`,
-    );
+  if (!isPlainObject(parsed)) {
+    throw new Error(errorMessage);
   }
-  const actualFiles = Array.isArray(result.files)
-    ? sorted(result.files.map((file) => file.path))
-    : [];
+
+  let result = parsed;
+  if (Object.hasOwn(parsed, releasePackage.name)) {
+    const keys = Object.keys(parsed);
+    if (keys.length !== 1 || !isPlainObject(parsed[releasePackage.name])) {
+      throw new Error(errorMessage);
+    }
+    result = parsed[releasePackage.name];
+  }
+
+  const hasValidFiles =
+    Array.isArray(result.files) &&
+    result.files.every(
+      (file) =>
+        isPlainObject(file) &&
+        typeof file.path === "string" &&
+        Number.isSafeInteger(file.size) &&
+        file.size > 0,
+    );
   if (
     result.name !== releasePackage.name ||
-    result.version !== RELEASE_VERSION ||
-    actualFiles.join("\n") !== sorted(releasePackage.files).join("\n") ||
-    result.files.some(
-      (file) =>
-        typeof file.path !== "string" ||
-        !Number.isSafeInteger(file.size) ||
-        file.size <= 0,
-    )
+    result.version !== expectedVersion ||
+    !hasValidFiles
   ) {
-    throw new Error(
-      `${releasePackage.name}: npm publish dry-run JSON was incomplete or inconsistent`,
+    throw new Error(errorMessage);
+  }
+
+  const actualFiles = sorted(result.files.map((file) => file.path));
+  const expectedFiles = sorted(releasePackage.files);
+  if (
+    actualFiles.length !== expectedFiles.length ||
+    actualFiles.some((filePath, index) => filePath !== expectedFiles[index])
+  ) {
+    throw new Error(errorMessage);
+  }
+
+  return result;
+}
+
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : "";
+if (invokedPath === fileURLToPath(import.meta.url)) {
+  for (const releasePackage of releasePackages) {
+    const packageRoot = path.join(repositoryRoot, releasePackage.directory);
+    const invocation = npmInvocation([
+      "publish",
+      "--dry-run",
+      "--access",
+      "public",
+      "--json",
+    ]);
+    const output = execFileSync(invocation.command, invocation.args, {
+      cwd: packageRoot,
+      encoding: "utf8",
+      maxBuffer: 20 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const result = parseNpmPublishDryRunResult(output, releasePackage);
+    console.log(
+      `${releasePackage.name}@${RELEASE_VERSION}: npm publish dry-run validated (${result.files.length} files).`,
     );
   }
-  console.log(
-    `${releasePackage.name}@${RELEASE_VERSION}: npm publish dry-run validated (${result.files.length} files).`,
-  );
 }

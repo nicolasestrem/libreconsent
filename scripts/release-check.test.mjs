@@ -14,6 +14,7 @@ import {
   parseTrailingJson,
   RELEASE_VERSION,
 } from "./release-config.mjs";
+import { parseNpmPublishDryRunResult } from "./release-dry-run.mjs";
 
 const releasePackage = {
   directory: "packages/example",
@@ -349,6 +350,10 @@ window.gtag = function () {};
       { ...validEntry(), name: "@libreconsent/ui" },
       { ...validEntry(), version: "0.0.0" },
       { ...validEntry(), filename: "" },
+      { ...validEntry(), filename: " file.tgz" },
+      { ...validEntry(), filename: "file.tgz " },
+      { ...validEntry(), filename: "a\0b.tgz" },
+      { ...validEntry(), filename: "C:evil.tgz" },
       { ...validEntry(), filename: "." },
       { ...validEntry(), filename: ".." },
       { ...validEntry(), filename: "../x.tgz" },
@@ -365,6 +370,53 @@ window.gtag = function () {};
           RELEASE_VERSION,
         ),
       ).toThrow("@libreconsent/core: malformed npm pack result");
+    }
+  });
+
+  test("validates npm publish dry-run results strictly across flat and object-map shapes", () => {
+    const pkg = {
+      name: "@libreconsent/core",
+      files: ["LICENSE", "README.md", "package.json"],
+    };
+    const validDry = {
+      name: pkg.name,
+      version: RELEASE_VERSION,
+      files: pkg.files.map((filePath) => ({ path: filePath, size: 128 })),
+    };
+
+    expect(parseNpmPublishDryRunResult(JSON.stringify(validDry), pkg)).toEqual(
+      validDry,
+    );
+    expect(
+      parseNpmPublishDryRunResult(
+        JSON.stringify({ [pkg.name]: validDry }),
+        pkg,
+      ),
+    ).toEqual(validDry);
+
+    const errorMessage = `${pkg.name}: npm publish dry-run JSON was incomplete or inconsistent`;
+    for (const badPayload of [
+      { [pkg.name]: validDry, extraEvil: { name: "evil" } },
+      { [pkg.name]: null },
+      { ...validDry, files: [null] },
+      {
+        ...validDry,
+        files: [
+          { path: "LICENSE\npackage.json", size: 64 },
+          { path: "README.md", size: 64 },
+        ],
+      },
+      {
+        name: pkg.name,
+        version: RELEASE_VERSION,
+        files: [{ path: "LICENSE\nREADME.md", size: 128 }],
+      },
+      [],
+      null,
+    ]) {
+      expect(() =>
+        parseNpmPublishDryRunResult(JSON.stringify(badPayload), pkg),
+      ).toThrow(errorMessage);
     }
   });
 });

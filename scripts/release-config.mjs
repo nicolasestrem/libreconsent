@@ -166,8 +166,11 @@ export function parseNpmPackResult(
   const hasSafeFilename =
     typeof pack.filename === "string" &&
     pack.filename.trim() !== "" &&
+    pack.filename.trim() === pack.filename &&
     pack.filename !== "." &&
     pack.filename !== ".." &&
+    !pack.filename.includes("\0") &&
+    !pack.filename.includes(":") &&
     !pack.filename.includes("/") &&
     !pack.filename.includes("\\") &&
     path.basename(pack.filename) === pack.filename;

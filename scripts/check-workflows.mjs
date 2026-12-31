@@ -7,7 +7,7 @@ const repositoryRoot = path.dirname(
   path.dirname(fileURLToPath(import.meta.url)),
 );
 const workflowExtension = /\.ya?ml$/i;
-const remoteActionReference = /^[^@\s]+@([0-9a-f]{40})$/i;
+const remoteActionReference = /^[^@\s"']+@([0-9a-f]{40})$/i;
 const localActionReference = /^\.\//;
 
 function leadingSpaces(line) {
@@ -81,7 +81,8 @@ function computeBlockScalarLines(lines) {
         stripped,
       )
     ) {
-      blockIndent = leadingSpaces(rawLine);
+      const dashPrefix = stripped.match(/^\s*-\s+/);
+      blockIndent = dashPrefix ? dashPrefix[0].length : leadingSpaces(rawLine);
     }
   }
 
@@ -225,18 +226,28 @@ export function validateWorkflow(source, file) {
     );
     if (!uses) continue;
 
-    const reference = unquoteYamlScalar(uses[1]);
+    const rawUses = uses[1].trim();
+    const hasUnclosedQuote =
+      (rawUses.startsWith("'") &&
+        (rawUses.length < 2 || !rawUses.endsWith("'"))) ||
+      (rawUses.startsWith('"') &&
+        (rawUses.length < 2 || !rawUses.endsWith('"')));
+    const reference = unquoteYamlScalar(rawUses);
+    const normalizedCheckoutReference = reference
+      .replace(/^["']+/, "")
+      .toLowerCase();
     const lineNumber = index + 1;
     if (
-      !localActionReference.test(reference) &&
-      !remoteActionReference.test(reference)
+      hasUnclosedQuote ||
+      (!localActionReference.test(reference) &&
+        !remoteActionReference.test(reference))
     ) {
       errors.push(
         `${file}:${lineNumber}: remote action must use a full 40-character commit SHA: ${reference}`,
       );
     }
     if (
-      reference.toLowerCase().startsWith("actions/checkout@") &&
+      normalizedCheckoutReference.startsWith("actions/checkout@") &&
       !checkoutDisablesCredentialPersistence(strippedLines, inBlock, index)
     ) {
       errors.push(

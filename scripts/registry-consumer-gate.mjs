@@ -6,6 +6,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  constants as fsConstants,
   fstatSync,
   mkdirSync,
   openSync,
@@ -695,12 +696,42 @@ function startStaticServer(root) {
       response.end("Not found");
       return;
     }
+    let realFile;
+    try {
+      realFile = realpathSync(candidate);
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") {
+        response.writeHead(404, {
+          "content-type": "text/plain; charset=utf-8",
+        });
+        response.end("Not found");
+        return;
+      }
+      response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      response.end("Forbidden");
+      return;
+    }
+    if (!isInside(staticRoot, realFile) || realFile === staticRoot) {
+      response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      response.end("Forbidden");
+      return;
+    }
     let descriptor;
     try {
-      descriptor = openSync(candidate, "r");
-    } catch {
-      response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
-      response.end("Not found");
+      descriptor = openSync(
+        realFile,
+        fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0),
+      );
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") {
+        response.writeHead(404, {
+          "content-type": "text/plain; charset=utf-8",
+        });
+        response.end("Not found");
+        return;
+      }
+      response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      response.end("Forbidden");
       return;
     }
     try {

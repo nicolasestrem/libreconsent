@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { open, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -74,6 +75,16 @@ function sendText(response, statusCode, message) {
   response.end(message);
 }
 
+function isInside(parent, candidate) {
+  const rel = relative(parent, candidate);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
+}
+
 function resolveFixturePath(decodedPathname) {
   const relativePath =
     decodedPathname === "/"
@@ -84,13 +95,7 @@ function resolveFixturePath(decodedPathname) {
     : relativePath;
   const filePath = resolve(examplesRoot, requestedPath);
 
-  const rel = relative(examplesRoot, filePath);
-  if (
-    rel === "" ||
-    rel === ".." ||
-    rel.startsWith(`..${sep}`) ||
-    isAbsolute(rel)
-  ) {
+  if (!isInside(examplesRoot, filePath)) {
     return null;
   }
 
@@ -151,18 +156,49 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  let realRoot;
+  let realFile;
+  try {
+    realRoot = await realpath(examplesRoot);
+    realFile = await realpath(filePath);
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") {
+      sendText(response, 404, "Not found");
+      return;
+    }
+    sendText(response, 403, "Forbidden");
+    return;
+  }
+
+  if (!isInside(realRoot, realFile)) {
+    sendText(response, 403, "Forbidden");
+    return;
+  }
+
   // Open once and do every later step through the handle: fstat and the
   // reads below see the same file even if the path is swapped underneath,
   // which an access/stat check followed by a path read cannot promise.
   let fileHandle;
   try {
-    fileHandle = await open(filePath, "r");
-  } catch {
-    sendText(response, 404, "Not found");
+    fileHandle = await open(
+      realFile,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    );
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") {
+      sendText(response, 404, "Not found");
+      return;
+    }
+    sendText(response, 403, "Forbidden");
     return;
   }
 
   try {
+    const fileStats = await fileHandle.stat();
+    if (!fileStats.isFile()) {
+      sendText(response, 404, "Not found");
+      return;
+    }
     const contentType =
       mimeTypes[extname(filePath)] ?? "application/octet-stream";
     if (contentType !== "text/html; charset=utf-8") {
