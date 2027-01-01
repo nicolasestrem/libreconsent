@@ -27,6 +27,10 @@
     "access": "public"
   },
   "type": "module",
+  "sideEffects": [
+    "./dist/head-snippet.js",
+    "./dist/head-snippet.global.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -50,7 +54,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
     "prepack": "pnpm run build",
     "test": "node ../../scripts/run-vitest.mjs run --root ../.. packages/core/src"
   }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,14 +66,257 @@ const PROHIBITED_PATTERNS = [
   },
 
   // G-1: reading a third-party `__tcfapi` in packages/bridge stays legal;
-  // becoming a TCF provider (assigning it) never does.
-  { label: "__tcfapi =", requirement: "G-1", expression: /__tcfapi\s*=/g },
+  // becoming a TCF provider, emitting a TC string, or claiming a CMP ID never does.
+  {
+    label: "__tcfapi =",
+    requirement: "G-1",
+    expression: /\b__tcfapi\s*(?:\?\?=|\|\|=|&&=|=(?![=>]))/g,
+  },
   {
     label: "window.__tcfapi =",
     requirement: "G-1",
-    expression: /\bwindow\.__tcfapi\s*=/g,
+    expression:
+      /\b(?:window|globalThis|self)\.__tcfapi\s*(?:\?\?=|\|\|=|&&=|=(?![=>]))/g,
+  },
+  {
+    label: "global[__tcfapi] =",
+    requirement: "G-1",
+    expression:
+      /\b(?:window|globalThis|self)\s*\[\s*["'`]__tcfapi["'`]\s*\]\s*(?:\?\?=|\|\|=|&&=|=(?![=>]))/g,
+  },
+  {
+    label: "TC string emission",
+    requirement: "G-1",
+    expression:
+      /(?:\btcString\b|["'`]tcString["'`]|\[\s*["'`]tcString["'`]\s*\])\s*(?::|\?\?=|\|\|=|&&=|=(?![=>]))\s*["'`][^"'`]*["'`]/g,
+  },
+  {
+    label: "cmpId claim",
+    requirement: "G-1",
+    expression:
+      /(?:\bcmpId\b|["'`]cmpId["'`]|\[\s*["'`]cmpId["'`]\s*\])\s*(?::|\?\?=|\|\|=|&&=|=(?![=>]))\s*\d+/g,
   },
 ];
+
+const TCF_PROPERTY_KEY_STICKY =
+  /(?:["'`]?__tcfapi["'`]?|\[\s*["'`]__tcfapi["'`]\s*\])\s*:/y;
+const TCF_STRING_LITERAL_KEY = /^["'`]__tcfapi["'`]$/;
+const DEFINE_PROPERTY_CALL = /\bObject\.defineProperty\s*(?:\?\.\s*)?\(/g;
+const DEFINE_PROPERTIES_CALL = /\bObject\.defineProperties\s*(?:\?\.\s*)?\(/g;
+const REFLECT_SET_CALL = /\bReflect\.set\s*(?:\?\.\s*)?\(/g;
+const INTERFACE_HEADER =
+  /(?:^|\n)\s*(?:export\s+)?interface\s+[A-Za-z_$][\w$]*(?:<[^>{}]*>)?(?:\s+extends\s+[^{};]+)?\s*$/;
+const TYPE_ALIAS_HEADER =
+  /(?:^|\n)\s*(?:export\s+)?type\s+[A-Za-z_$][\w$]*(?:<[^>{}]*>)?\s*=\s*(?:[^{};]*[&|]\s*)?$/;
+
+function skipStringLiteral(source, startIndex) {
+  const quote = source[startIndex];
+  let index = startIndex + 1;
+  while (index < source.length) {
+    const character = source[index];
+    if (character === "\\") {
+      index += 2;
+      continue;
+    }
+    if (character === quote) {
+      return index;
+    }
+    if (character === "\n" && quote !== "`") {
+      return index;
+    }
+    index += 1;
+  }
+  return source.length - 1;
+}
+
+function findMatchingDelimiter(source, openIndex, openChar, closeChar) {
+  let depth = 0;
+  for (let index = openIndex; index < source.length; index += 1) {
+    const character = source[index];
+    if (character === "'" || character === '"' || character === "`") {
+      index = skipStringLiteral(source, index);
+      continue;
+    }
+    if (character === openChar) {
+      depth += 1;
+    } else if (character === closeChar) {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+  return -1;
+}
+
+function splitTopLevelArgs(source, openIndex, closeIndex) {
+  const args = [];
+  let start = openIndex + 1;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+
+  for (let index = openIndex + 1; index < closeIndex; index += 1) {
+    const character = source[index];
+    if (character === "'" || character === '"' || character === "`") {
+      index = skipStringLiteral(source, index);
+      continue;
+    }
+    if (character === "(") parenDepth += 1;
+    else if (character === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (character === "{") braceDepth += 1;
+    else if (character === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (character === "[") bracketDepth += 1;
+    else if (character === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (
+      character === "," &&
+      parenDepth === 0 &&
+      braceDepth === 0 &&
+      bracketDepth === 0
+    ) {
+      args.push(source.slice(start, index));
+      start = index + 1;
+    }
+  }
+  args.push(source.slice(start, closeIndex));
+  return args;
+}
+
+function isTypeBlockBeforeBrace(source, braceIndex) {
+  let start = braceIndex;
+  while (start > 0) {
+    const previous = source[start - 1];
+    if (previous === ";" || previous === "{" || previous === "}") {
+      break;
+    }
+    start -= 1;
+  }
+  const header = source.slice(start, braceIndex);
+  return INTERFACE_HEADER.test(header) || TYPE_ALIAS_HEADER.test(header);
+}
+
+/**
+ * Single-pass linear-time scanner for `__tcfapi` object-literal property keys
+ * (bare, quoted, or computed string literal). Skips string contents,
+ * parameter lists `(...)`, and TypeScript `interface` / `type` object bodies.
+ *
+ * @param {string} source Comment-stripped source text.
+ * @returns {number[]} Character offsets of matching property keys.
+ */
+function findTcfProviderPropertyOffsets(source) {
+  const offsets = [];
+  const stack = [];
+
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index];
+    if (character === "'" || character === '"' || character === "`") {
+      const top = stack.at(-1);
+      if (top && top.kind === "{" && !top.inType && top.atEntryStart) {
+        TCF_PROPERTY_KEY_STICKY.lastIndex = index;
+        if (TCF_PROPERTY_KEY_STICKY.test(source)) {
+          offsets.push(index);
+        }
+        top.atEntryStart = false;
+      }
+      index = skipStringLiteral(source, index);
+      continue;
+    }
+
+    if (/\s/.test(character)) {
+      continue;
+    }
+
+    const top = stack.at(-1);
+    if (top && top.kind === "{" && !top.inType && top.atEntryStart) {
+      if (character !== "}" && character !== ",") {
+        TCF_PROPERTY_KEY_STICKY.lastIndex = index;
+        if (TCF_PROPERTY_KEY_STICKY.test(source)) {
+          offsets.push(index);
+        }
+        top.atEntryStart = false;
+      }
+    }
+
+    if (character === "{") {
+      const parentInType = top?.inType ?? false;
+      stack.push({
+        kind: "{",
+        inType: parentInType || isTypeBlockBeforeBrace(source, index),
+        atEntryStart: true,
+      });
+    } else if (character === "(") {
+      stack.push({
+        kind: "(",
+        inType: top?.inType ?? false,
+        atEntryStart: false,
+      });
+    } else if (character === "[") {
+      stack.push({
+        kind: "[",
+        inType: top?.inType ?? false,
+        atEntryStart: false,
+      });
+    } else if (character === "}" || character === ")" || character === "]") {
+      const expectedKind =
+        character === "}" ? "{" : character === ")" ? "(" : "[";
+      if (top?.kind === expectedKind) {
+        stack.pop();
+      }
+    } else if (character === "," && top?.kind === "{") {
+      top.atEntryStart = true;
+    }
+  }
+
+  return offsets;
+}
+
+function findStructuralG1Violations(stripped, file) {
+  const findings = [];
+  const pushFinding = (index, pattern) => {
+    const line = lineNumberAt(stripped, index);
+    findings.push({
+      file,
+      line,
+      pattern,
+      requirement: "G-1",
+      description: `${file}:${line}: ${pattern}`,
+    });
+  };
+
+  for (const [expression, label] of [
+    [DEFINE_PROPERTY_CALL, "Object.defineProperty __tcfapi"],
+    [REFLECT_SET_CALL, "Reflect.set __tcfapi"],
+  ]) {
+    for (const match of stripped.matchAll(expression)) {
+      const openParen = match.index + match[0].length - 1;
+      const closeParen = findMatchingDelimiter(stripped, openParen, "(", ")");
+      if (closeParen === -1) continue;
+      const args = splitTopLevelArgs(stripped, openParen, closeParen);
+      if (args.length >= 2 && TCF_STRING_LITERAL_KEY.test(args[1].trim())) {
+        pushFinding(match.index, label);
+      }
+    }
+  }
+
+  for (const match of stripped.matchAll(DEFINE_PROPERTIES_CALL)) {
+    const openParen = match.index + match[0].length - 1;
+    const closeParen = findMatchingDelimiter(stripped, openParen, "(", ")");
+    if (closeParen === -1) continue;
+    const args = splitTopLevelArgs(stripped, openParen, closeParen);
+    if (
+      args.length >= 2 &&
+      findTcfProviderPropertyOffsets(args[1]).length > 0
+    ) {
+      pushFinding(match.index, "Object.defineProperties __tcfapi");
+    }
+  }
+
+  for (const offset of findTcfProviderPropertyOffsets(stripped)) {
+    pushFinding(offset, "__tcfapi provider property");
+  }
+
+  return findings;
+}
 
 /**
  * The reviewed escape hatch: a finding is ignored only when an entry matches
@@ -241,6 +485,8 @@ function findViolations(source, file) {
     }
   }
 
+  findings.push(...findStructuralG1Violations(stripped, file));
+
   return findings.sort((left, right) =>
     left.description.localeCompare(right.description),
   );
@@ -391,5 +637,127 @@ describe("library guardrails", () => {
         "packages/core/src/synthetic.ts",
       ).map((finding) => finding.description),
     ).toEqual(["packages/core/src/synthetic.ts:1: fetch("]);
+  });
+
+  test("the G-1 scanner catches provider/emission patterns and allows read-only consumption", () => {
+    expect(
+      findViolations(
+        [
+          "interface Host { __tcfapi?: TcfApi; }",
+          'const api = Reflect.get(window, "__tcfapi");',
+          'Object.defineProperty(prototype, "src", { set() {} });',
+          "const chosen = hasApi ? __tcfapi : fallback;",
+          'const readAgain = window["__tcfapi"];',
+        ].join("\n"),
+        "packages/bridge/src/synthetic.ts",
+      ),
+    ).toEqual([]);
+
+    const positiveCases = [
+      ["globalThis.__tcfapi = () => {};", "window.__tcfapi ="],
+      ["self.__tcfapi = () => {};", "window.__tcfapi ="],
+      ['window["__tcfapi"] = () => {};', "global[__tcfapi] ="],
+      ["globalThis[`__tcfapi`] = () => {};", "global[__tcfapi] ="],
+      [
+        'Object.defineProperty(getGlobal(), "__tcfapi", { value: fn });',
+        "Object.defineProperty __tcfapi",
+      ],
+      [
+        "Object.defineProperties(window, { __tcfapi: { value: fn } });",
+        "Object.defineProperties __tcfapi",
+      ],
+      ['Reflect.set(window, "__tcfapi", fn);', "Reflect.set __tcfapi"],
+      [
+        "Object.assign(window, { __tcfapi: fn });",
+        "__tcfapi provider property",
+      ],
+      [
+        'Object.assign(window, { a: 1, "__tcfapi": fn });',
+        "__tcfapi provider property",
+      ],
+      ['const payload = { tcString: "CP..." };', "TC string emission"],
+      ["const cmp = { cmpId: 42 };", "cmpId claim"],
+    ];
+
+    for (const [snippet, expectedPattern] of positiveCases) {
+      const patterns = findViolations(
+        snippet,
+        "packages/bridge/src/synthetic.ts",
+      ).map((finding) => finding.pattern);
+      expect(patterns, `expected ${expectedPattern} for: ${snippet}`).toContain(
+        expectedPattern,
+      );
+    }
+
+    expect(
+      findViolations(
+        [
+          'Object.defineProperty(prototype, "src", { set() {} })',
+          'const api = Reflect.get(window, "__tcfapi");',
+          "Object.defineProperties(foo, { bar: { value: 1 } })",
+          "const chosen = hasApi ? __tcfapi : fallback;",
+          "if (window.__tcfapi === undefined) {}",
+          'if (window["__tcfapi"] === undefined) {}',
+          "if (__tcfapi == null) {}",
+          "interface Host { __tcfapi: TcfApi; }",
+          "type HostAlias = { __tcfapi: TcfApi; };",
+          "function read(win: Window, __tcfapi: TcfApi) {}",
+        ].join("\n"),
+        "packages/bridge/src/synthetic.ts",
+      ),
+    ).toEqual([]);
+
+    const bypassCases = [
+      ["window.__tcfapi ??= fn;", "window.__tcfapi ="],
+      ["window.__tcfapi ||= fn;", "window.__tcfapi ="],
+      ["window.__tcfapi &&= fn;", "window.__tcfapi ="],
+      ['window["__tcfapi"] ??= fn;', "global[__tcfapi] ="],
+      ['const o = { "tcString": "CP..." };', "TC string emission"],
+      ["const o = { 'tcString': 'CP...' };", "TC string emission"],
+      ['const o = { ["tcString"]: "CP..." };', "TC string emission"],
+      ['const o = { "cmpId": 42 };', "cmpId claim"],
+      ["const o = { 'cmpId': 42 };", "cmpId claim"],
+      ['const o = { ["cmpId"]: 42 };', "cmpId claim"],
+      [
+        'Object.defineProperties(window, { ["__tcfapi"]: { value: fn } });',
+        "Object.defineProperties __tcfapi",
+      ],
+      [
+        "Object.defineProperties(globalThis, { ['__tcfapi']: { value: fn } });",
+        "Object.defineProperties __tcfapi",
+      ],
+      [
+        'Object.assign(window, { ["__tcfapi"]: fn });',
+        "__tcfapi provider property",
+      ],
+      ['const o = { ["__tcfapi"]: fn };', "__tcfapi provider property"],
+      ["const o = { [`__tcfapi`]: fn };", "__tcfapi provider property"],
+      [
+        'Object.defineProperty(getWin(a()), "__tcfapi", { value: fn });',
+        "Object.defineProperty __tcfapi",
+      ],
+      [
+        'Object.defineProperty?.(window, "__tcfapi", { value: fn });',
+        "Object.defineProperty __tcfapi",
+      ],
+      ['Reflect.set(getWin(a()), "__tcfapi", fn);', "Reflect.set __tcfapi"],
+      ['Reflect.set?.(window, "__tcfapi", fn);', "Reflect.set __tcfapi"],
+    ];
+
+    for (const [snippet, expectedPattern] of bypassCases) {
+      const patterns = findViolations(
+        snippet,
+        "packages/bridge/src/synthetic.ts",
+      ).map((finding) => finding.pattern);
+      expect(patterns, `expected ${expectedPattern} for: ${snippet}`).toContain(
+        expectedPattern,
+      );
+    }
+
+    const repeated =
+      "Object.defineProperties(foo, { bar: { value: 1 } });\n".repeat(5_000);
+    const start = performance.now();
+    expect(findViolations(repeated, "packages/bridge/src/perf.ts")).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });

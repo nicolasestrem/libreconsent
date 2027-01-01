@@ -24,6 +24,15 @@ budgets" for NFR-1, "E2E tests" for the CSP and network-silence fixtures):
   `packages/core/src/receipt.ts`; any additional entry must be a reviewed diff
   naming the requirement that justifies it.
 
+**2026-12-31 automated baseline (all manual checkboxes below remain unchecked):**
+`pnpm workflows:check`, `pnpm test` (`scripts/guardrails.test.mjs`, including
+expanded G-1 provider/emission patterns), `pnpm audit` (`0` advisories across
+all severities after M1 overrides), `tests/blocking.e2e.spec.ts` (`style-src 'self'`),
+M2 `restorableSource()` + F-05 + F-07 + F-18 + F-20, M3 `modal.ts` `__proto__` + F-04,
+and M4 F-06 + F-25 + `["no_nodejs_compat","no_nodejs_compat_v2"]` live `workerd`
+verification pass in automation. Manual `dist/` spot-checks, lockfile diff review,
+and external GitHub secret/ruleset checks remain manual unchecked items below.
+
 ## Workflow automation
 
 - [ ] `pnpm workflows:check` accepts every committed workflow: remote actions
@@ -31,9 +40,11 @@ budgets" for NFR-1, "E2E tests" for the CSP and network-silence fixtures):
       `actions/checkout` use disables credential persistence directly under its
       `with` map. Flow-style action steps are rejected so formatting cannot
       hide a `uses:` reference from the dependency-free guardrail.
-- [ ] CI has only `contents: read`. Claude's separate `id-token: write` is
-      retained solely for the Claude Code Action's OIDC authentication; it does
-      not grant repository write access.
+- [ ] CI has only `contents: read`. Claude has `contents: read`,
+      `pull-requests: read`, `issues: read`, `actions: read`
+      (`.github/workflows/claude.yml:31`, opted in at `:46-47` to read CI
+      results on PRs), and `id-token: write` solely for OIDC authentication; no
+      repository write access is granted.
 - [ ] `/oc` and `/opencode` no longer trigger repository automation. Do not
       remove the now-unused `ZHIPU_API_KEY` secret here: external secret
       mutation needs separate explicit approval.
@@ -43,16 +54,18 @@ budgets" for NFR-1, "E2E tests" for the CSP and network-silence fixtures):
 - [ ] `pnpm-lock.yaml` changes in this diff are intentional and every new
       dev-dependency was reviewed; no dependency was added to a shipped package.
 - [ ] `@libreconsent/worker-log` has no runtime dependency; Wrangler,
-      Workers types, and the Workers Vitest pool remain root dev-dependencies.
+      Workers types, and `@cloudflare/vitest-plugin` remain root dev-dependencies.
 - [ ] No new global side effect beyond those documented. The BLK-4 net's
       `HTMLScriptElement.prototype` patch is installed only when a blocklist is
       configured, is scoped to script elements, and is reverted by `reset()`.
 - [ ] No shipped source reads a configuration string into a DOM sink. Placeholder
-      and UI text reach the DOM either as a text node or as a non-markup,
+      and UI text reach the DOM either as a text node (including
+      `ui.optOut.gpcHonored` `role="status"` in `opt-out.ts`) or as a non-markup,
       non-URL attribute value — `aria-label` is the only such attribute today
-      (`controller.ts`, `modal.ts`, `opt-out.ts`). Any new sink taking a
-      configured string, in particular `href`, `src`, `style` or `title`, is a
-      change to this contract rather than an instance of it.
+      (`blocking.ts` `blocked.label`, `controller.ts`, `modal.ts`, `opt-out.ts`).
+      Any new sink taking a configured string, in particular `href`, `src`,
+      `style` or `title`, is a change to this contract rather than an instance of
+      it.
 - [ ] Built `dist/` artifacts spot-checked after `pnpm build` for anything the
       source scan cannot see (the scan reads source because CI tests run before
       the build).
@@ -62,12 +75,22 @@ budgets" for NFR-1, "E2E tests" for the CSP and network-silence fixtures):
 ## Content Security Policy (BLK-2, NFR-4)
 
 - [ ] `examples/csp-site` still passes with zero `securitypolicyviolation`
-      events, and its policy has not been loosened to make a test pass.
+      events under `style-src 'self'` with `@libreconsent/ui` mounted
+      (`tests/blocking.e2e.spec.ts`), and its policy has not been loosened to
+      make a test pass. Iframe and generic placeholder `style.cssText` strict-CSP
+      coverage is in `examples/csp-site/index.html` and
+      `tests/blocking.e2e.spec.ts:161-242`.
 - [ ] Re-created scripts carry a nonce from the element first, then
       `blocking.nonce`; a per-element nonce always wins.
 - [ ] The UI needs no `'unsafe-inline'` for `style-src`: styles are adopted
       through a constructable stylesheet, with a `<style>` fallback only for
       Safari below 16.4 (D-033).
+- [ ] Trusted Types (`require-trusted-types-for 'script'`, Baseline
+      `2026-02-24`): confirm policy-free contract (`KG-15`) — no
+      `trustedTypes.createPolicy()` call; BLK-4 preserves `TrustedScriptURL`
+      pass-through (F-07); `iframe` embeds/placeholders work without policy;
+      gated script replay (`recreate()` `setAttribute("src", ...)`, `execute()`
+      `textContent = ...`) requires an operator-supplied `default` policy.
 - [ ] The documented quickstarts do not instruct operators to weaken their CSP.
 
 ## Storage and privacy (CORE-8, NFR-3)
@@ -86,8 +109,11 @@ budgets" for NFR-1, "E2E tests" for the CSP and network-silence fixtures):
       revision, category booleans, client timestamp, action, and server receipt
       time. No IP, user agent, request header, fingerprint, region, or service
       choice is stored or exposed.
-- [ ] Receipt writes require an exact allowed Origin and matching payload host;
-      retrieval requires the untracked bearer secret.
+- [ ] Receipt writes require an exact allowed Origin and matching payload host,
+      valid UTF-8 (fatal decoding → `400`), and RFC 9110 `Content-Length`
+      validation (F-25); retrieval requires the untracked bearer secret checked
+      strictly before percent-decoding (`401` before `400`, zero auth oracle —
+      F-06).
 - [ ] API responses carry `Cache-Control: no-store`, and Workers observability
       remains explicitly disabled so request URLs and authorization headers do
       not become a second receipt or credential store.

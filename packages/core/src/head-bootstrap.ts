@@ -46,16 +46,47 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isRegionalDefaults(
-  value: unknown,
-): value is { deniedRegions: string[] } {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.deniedRegions) &&
-    value.deniedRegions.every(
-      (region) => typeof region === "string" && region.trim() !== "",
-    )
-  );
+function hasOwn(target: object, key: PropertyKey): boolean {
+  return Reflect.apply(Object.prototype.hasOwnProperty, target, [key]);
+}
+
+function normalizeRegionalDefaults(value: unknown): string[] | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== 1 || keys[0] !== "deniedRegions") {
+    return null;
+  }
+  for (const key in value) {
+    if (key !== "deniedRegions") {
+      return null;
+    }
+  }
+  const regions = value.deniedRegions;
+  if (!Array.isArray(regions)) {
+    return null;
+  }
+  const length = regions.length;
+  if (!Number.isInteger(length) || length < 1) {
+    return null;
+  }
+  const seen = new Set<string>();
+  for (let index = 0; index < length; index += 1) {
+    if (!hasOwn(regions, index)) {
+      return null;
+    }
+    const region: unknown = regions[index];
+    if (typeof region !== "string") {
+      return null;
+    }
+    const normalized = region.trim().toUpperCase();
+    if (!normalized || seen.has(normalized)) {
+      return null;
+    }
+    seen.add(normalized);
+  }
+  return [...seen];
 }
 
 function normalizeMappingValue(value: unknown): ConsentModeMappingValue | null {
@@ -102,8 +133,14 @@ function normalizeMapping(
     ...DEFAULT_MAPPING,
   };
   for (const signal of SIGNALS) {
-    if (value[signal] === undefined) continue;
-    const normalized = normalizeMappingValue(value[signal]);
+    if (!hasOwn(value, signal)) {
+      continue;
+    }
+    const raw: unknown = value[signal];
+    if (raw === undefined) {
+      continue;
+    }
+    const normalized = normalizeMappingValue(raw);
     if (normalized === null) {
       return null;
     }
@@ -121,21 +158,26 @@ function normalizeStandaloneConfig(
   if (!isRecord(value)) {
     return deniedEverywhere;
   }
-  if (value.enabled === undefined || value.enabled === false) {
+  const enabled = value.enabled;
+  if (enabled === undefined || enabled === false) {
     return null;
   }
-  if (value.enabled !== true) {
+  if (enabled !== true) {
     return deniedEverywhere;
   }
 
-  const defaults = value.defaults ?? "denied-everywhere";
+  const rawDefaults = value.defaults ?? "denied-everywhere";
+  const defaults =
+    rawDefaults === "denied-everywhere"
+      ? rawDefaults
+      : normalizeRegionalDefaults(rawDefaults);
   const waitForUpdate = value.waitForUpdate ?? 500;
   const adsDataRedaction = value.adsDataRedaction ?? false;
   const urlPassthrough = value.urlPassthrough ?? false;
   const mapping = normalizeMapping(value.mapping);
 
   if (
-    (defaults !== "denied-everywhere" && !isRegionalDefaults(defaults)) ||
+    defaults === null ||
     typeof waitForUpdate !== "number" ||
     !Number.isInteger(waitForUpdate) ||
     waitForUpdate < 1 ||
@@ -148,13 +190,7 @@ function normalizeStandaloneConfig(
 
   return {
     defaults:
-      defaults === "denied-everywhere"
-        ? defaults
-        : {
-            deniedRegions: defaults.deniedRegions.map((region) =>
-              region.trim().toUpperCase(),
-            ),
-          },
+      defaults === "denied-everywhere" ? defaults : { deniedRegions: defaults },
     mapping,
     waitForUpdate,
     adsDataRedaction,

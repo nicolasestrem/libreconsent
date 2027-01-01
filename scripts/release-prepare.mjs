@@ -26,6 +26,7 @@ import {
   validateTarballFiles,
 } from "./release-check.mjs";
 import {
+  parseNpmPackResult,
   RELEASE_VERSION,
   releasePackages,
   repositoryRoot,
@@ -91,19 +92,6 @@ function runPnpm(args) {
 
 function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, "utf8"));
-}
-
-function parseTrailingJson(output, label) {
-  for (let index = 0; index < output.length; index += 1) {
-    const character = output[index];
-    if (character !== "[" && character !== "{") continue;
-    try {
-      return JSON.parse(output.slice(index));
-    } catch {
-      // npm lifecycle output can precede its final JSON payload.
-    }
-  }
-  fail(`${label}: npm output did not contain valid JSON`);
 }
 
 function sha256(filePath) {
@@ -278,22 +266,18 @@ function packPackage(releasePackage, stagingDirectory) {
     ],
     { cwd: packageRoot },
   );
-  const packed = parseTrailingJson(output, releasePackage.name);
-  if (!Array.isArray(packed) || packed.length !== 1) {
-    fail(`${releasePackage.name}: npm pack did not return one JSON result`);
-  }
-  const result = packed[0];
+  const result = parseNpmPackResult(
+    output,
+    releasePackage.name,
+    RELEASE_VERSION,
+  );
   if (
-    result.name !== releasePackage.name ||
-    result.version !== RELEASE_VERSION ||
-    typeof result.filename !== "string" ||
     typeof result.integrity !== "string" ||
     !result.integrity.startsWith("sha512-") ||
     !Number.isSafeInteger(result.size) ||
     result.size <= 0 ||
     !Number.isSafeInteger(result.unpackedSize) ||
-    result.unpackedSize <= 0 ||
-    !Array.isArray(result.files)
+    result.unpackedSize <= 0
   ) {
     fail(`${releasePackage.name}: npm pack result is incomplete`);
   }

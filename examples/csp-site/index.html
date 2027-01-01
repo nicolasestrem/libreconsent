@@ -29,6 +29,8 @@
       <script type="text/plain" data-cmp-category="analytics" nonce="lc-e2e-nonce">
         window.__executed.push("element-nonce");
       </script>
+      <iframe title="CSP embedded demo" data-cmp-src="/blocking-site/embed.html" data-cmp-category="marketing" width="320" height="180"></iframe>
+      <div data-cmp-placeholder data-cmp-category="marketing" data-fixture-widget>Marketing widget content</div>
     </main>
     <script src="/dist/core.global.js"></script>
     <script src="/dist/ui.global.js"></script>
@@ -40,6 +42,11 @@
             label: "category.analytics.label",
             description: "category.analytics.description",
           },
+          {
+            id: "marketing",
+            label: "category.marketing.label",
+            description: "category.marketing.description",
+          },
         ],
         blocking: { nonce: "lc-e2e-nonce" },
         i18n: {
@@ -48,6 +55,9 @@
               "category.analytics.label": "Analytics",
               "category.analytics.description":
                 "Measures how visitors use this site.",
+              "category.marketing.label": "Marketing",
+              "category.marketing.description":
+                "Personalizes advertising across sites.",
             },
           },
         },

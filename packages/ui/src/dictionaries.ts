@@ -19,6 +19,7 @@ export const uiEn: Readonly<Dictionary> = Object.freeze({
   "ui.settings": "Cookie settings",
   "ui.settings.extended": "Optional cookies allowed",
   "ui.settings.essential": "Necessary cookies only",
+  "ui.settings.gpcHonored": "Opt-Out Request Honored (GPC)",
   "ui.alwaysOn": "Always on",
   "ui.optOut.title": "Do Not Sell or Share My Personal Information",
   "ui.optOut.description":
@@ -26,6 +27,8 @@ export const uiEn: Readonly<Dictionary> = Object.freeze({
   "ui.optOut.confirm": "Opt out",
   "ui.optOut.done":
     "You have opted out of the sale or sharing of your personal information on this site.",
+  "ui.optOut.gpcHonored":
+    "Opt-Out Request Honored: your Global Privacy Control signal was applied.",
   "ui.cookies.show": "Show cookies",
   "ui.cookies.hide": "Hide cookies",
   "ui.cookies.name": "Name",
@@ -49,6 +52,7 @@ export const uiFr: Readonly<Dictionary> = Object.freeze({
   "ui.settings": "Réglages cookies",
   "ui.settings.extended": "Cookies optionnels autorisés",
   "ui.settings.essential": "Cookies nécessaires uniquement",
+  "ui.settings.gpcHonored": "Demande d'opposition prise en compte (GPC)",
   "ui.alwaysOn": "Toujours actif",
   "ui.optOut.title": "Ne pas vendre ni partager mes informations personnelles",
   "ui.optOut.description":
@@ -56,6 +60,8 @@ export const uiFr: Readonly<Dictionary> = Object.freeze({
   "ui.optOut.confirm": "Refuser la vente ou le partage",
   "ui.optOut.done":
     "Vous avez refusé la vente ou le partage de vos informations personnelles sur ce site.",
+  "ui.optOut.gpcHonored":
+    "Demande d'opposition prise en compte : votre signal Global Privacy Control a été appliqué.",
   "ui.cookies.show": "Afficher les cookies",
   "ui.cookies.hide": "Masquer les cookies",
   "ui.cookies.name": "Nom",

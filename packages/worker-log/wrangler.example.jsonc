@@ -2,8 +2,7 @@
 {
   "name": "libreconsent-worker-log",
   "main": "dist/index.js",
-  "compatibility_date": "2026-07-27",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_date": "2026-12-17",
   "keep_vars": true,
   "vars": {
     "ALLOWED_ORIGINS": "https://example.com",

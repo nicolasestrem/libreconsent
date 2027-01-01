@@ -47,8 +47,8 @@ mount(api);
 From a browser bundle, both packages expose IIFE globals:
 
 ```html
-<script src="/libreconsent-core.global.js"></script>
-<script src="/libreconsent-ui.global.js"></script>
+<script src="/vendor/libreconsent/core/index.global.js"></script>
+<script src="/vendor/libreconsent/ui/index.global.js"></script>
 <script>
   const api = LibreConsentCore.init({ /* … */ });
   LibreConsentUi.mount(api);
@@ -74,7 +74,8 @@ and `api.hide()` become operative from that point on.
 | `locale` | — | Force a locale. Must be one of the configured locales, or `mount()` throws. |
 
 Invalid options throw synchronously with the offending path, e.g.
-`options.layout: must be one of bar-bottom, box, modal`.
+`options.layout: must be one of bar-bottom, box, modal`. Arrays are rejected at
+`options` (null-prototype plain objects are accepted).
 
 ## Reopening preferences
 
@@ -87,8 +88,9 @@ Three entry points, all equivalent:
 
 ### The persistent settings button
 
-A 40 × 40 disc that appears once a decision exists, resting at reduced opacity so
-it recedes into the page. Hovering it or reaching it with the keyboard reveals its
+A 40 × 40 disc that appears once a decision exists, resting at full opacity
+(`opacity: 1`) so it remains clearly legible. Hovering it or reaching it with
+the keyboard reveals its
 label; a touch device leaves it a plain disc, since there is no hover to reveal
 anything, but the label is still revealed on focus for anyone using a keyboard
 with one.
@@ -111,7 +113,10 @@ nudge (UI-7). The state is also part of the button's accessible name, which read
 "Cookie settings. Optional cookies allowed" or "Cookie settings. Necessary cookies
 only" — the visible label stays the prefix, so voice control still responds to
 "click Cookie settings". Both halves come from the i18n layer
-(`ui.settings.extended`, `ui.settings.essential`).
+(`ui.settings.extended`, `ui.settings.essential`). When `state.gpcApplied === true`,
+the button also carries `data-lc-gpc="honored"` and appends
+`. Opt-Out Request Honored (GPC)` (from `ui.settings.gpcHonored`) to its
+`aria-label`.
 
 ## Theming
 
@@ -142,8 +147,9 @@ both together; there is no token that demotes only the reject action (UI-7).
 
 ## Internationalisation
 
-Strings come from the core's `i18n.translations`, falling back to this package's
-English and French reference dictionaries (`uiEn`, `uiFr`). Any key can be
+Strings come from a layered fallback chain guarded by own-property checks:
+`uiEn` → `uiReference(config.i18n.default)` (base-language aware) →
+`uiReference(locale)` → host `i18n.translations[locale]`. Any key can be
 overridden per locale in the core config.
 
 With `i18n.autoDetect: true`, the mounted locale is chosen from
@@ -152,13 +158,14 @@ then falling back to `i18n.default`. The resolved locale is written to the
 `lang` attribute of the mount point.
 
 Keys this package adds beyond the core's `ui.acceptAll` / `ui.rejectAll` /
-`ui.customize` / `ui.save`: `ui.title`, `ui.description`,
-`ui.preferences.title`, `ui.preferences.description`, `ui.close`,
-`ui.settings`, `ui.settings.extended`, `ui.settings.essential`,
-`ui.alwaysOn`, `ui.cookies.show`, `ui.cookies.hide`,
-`ui.cookies.name`, `ui.cookies.purpose`, `ui.cookies.provider`,
-`ui.cookies.duration`, `ui.cookies.type`, `ui.optOut.title`,
-`ui.optOut.description`, `ui.optOut.confirm`, `ui.optOut.done`.
+`ui.customize` / `ui.save` (22 keys total in exact `uiEn`/`uiFr` parity):
+`ui.title`, `ui.description`, `ui.preferences.title`,
+`ui.preferences.description`, `ui.close`, `ui.settings`,
+`ui.settings.extended`, `ui.settings.essential`, `ui.settings.gpcHonored`,
+`ui.alwaysOn`, `ui.cookies.show`, `ui.cookies.hide`, `ui.cookies.name`,
+`ui.cookies.purpose`, `ui.cookies.provider`, `ui.cookies.duration`,
+`ui.cookies.type`, `ui.optOut.title`, `ui.optOut.description`,
+`ui.optOut.confirm`, `ui.optOut.done`, `ui.optOut.gpcHonored`.
 
 ## Do Not Sell or Share dialog
 
@@ -167,7 +174,11 @@ matching element open a third, deliberately minimal surface: one sentence and
 one action, not the consent banner. US state privacy is an opt-out regime, so
 the dialog asks nothing — it records a decision to deny the categories the
 Google ad signals map to and leaves everything else as it was. When the opt-out
-is already in force it says so instead of offering the action again.
+is already in force it says so instead of offering the action again. When
+`state.gpcApplied === true`, the dialog also renders
+`<p class="lc-status" role="status">` with `ui.optOut.gpcHonored` (CA
+`11 CCR § 7025(c)(6)`), linked via `aria-describedby`, and clears it after an
+explicit consent decision.
 
 Clicks are delegated from the document, so links rendered after mount work
 without re-mounting. A malformed selector is contained: it can never throw out
@@ -188,7 +199,15 @@ and the opt-out dialog trap focus, close on Escape and restore focus to
 whatever opened it. Transitions are suppressed under `prefers-reduced-motion`.
 
 Layout uses logical properties throughout, so a right-to-left document mirrors
-structurally without a second stylesheet.
+structurally without a second stylesheet. `.lc-root` sets `color-scheme`
+(`light dark`, `light`, or `dark`) and scopes its `[hidden]` rule
+(`.lc-root [hidden]`) so light-DOM mounts do not leak into host styles. Focus
+trapping wraps `Shift+Tab` on initial `modal`-layout banner focus; centering
+uses Safari 15.4–17.3-safe `margin: auto` with `env(safe-area-inset-*)`;
+category and service controls use native `<label for>` associations with
+≥ 24 × 24 px checkbox hit targets; and cookie tables carry `aria-labelledby`.
+Host pages aiming for WCAG 2.2 `2.4.11 Focus Not Obscured` may optionally set
+`scroll-padding-bottom` to clear the fixed `bar-bottom` banner and `.lc-fab`.
 
 ## Layout stability
 
@@ -230,10 +249,11 @@ container you have styled, layout stability becomes your responsibility.
   telemetry, or network requests.
 - Core `^1.0.0` is a required peer dependency, so package managers enforce the
   compatible pair.
-- ESM and TypeScript consumers import only from the two package roots. Deep
-  imports are unsupported and blocked by the export map. Self-hosted browsers
-  copy `dist/index.global.js` and use the `LibreConsentUi` global after
-  `LibreConsentCore`.
+- ESM and TypeScript consumers import only from the two package roots
+  (including the `FabPosition` type export from `@libreconsent/ui`, with
+  `"sideEffects": false`). Deep imports are unsupported and blocked by the
+  export map. Self-hosted browsers copy `dist/index.global.js` and use the
+  `LibreConsentUi` global after `LibreConsentCore`.
 - Browser support targets the last two evergreen Chrome/Edge/Firefox releases
   and Safari 15.4+. Only Chromium is automated until real adoption warrants
   cross-browser coverage.

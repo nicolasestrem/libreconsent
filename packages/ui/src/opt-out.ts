@@ -29,10 +29,12 @@ export interface OptOut {
 export function createOptOut(
   context: RenderContext,
   alreadyOptedOut: boolean,
+  gpcApplied: boolean,
   actions: OptOutActions,
 ): OptOut {
   const titleId = context.id("optout-title");
   const descriptionId = context.id("optout-description");
+  const statusId = context.id("optout-status");
 
   const close = el(
     "button",
@@ -74,6 +76,19 @@ export function createOptOut(
     actionRow.push(confirm, dismiss);
   }
 
+  const body: HTMLElement[] = [
+    el("p", { class: "lc-text", id: descriptionId }, [
+      context.t(alreadyOptedOut ? "ui.optOut.done" : "ui.optOut.description"),
+    ]),
+  ];
+  if (gpcApplied) {
+    body.push(
+      el("p", { class: "lc-status", id: statusId, role: "status" }, [
+        context.t("ui.optOut.gpcHonored"),
+      ]),
+    );
+  }
+
   const dialog = el(
     "div",
     {
@@ -82,7 +97,9 @@ export function createOptOut(
       role: "dialog",
       "aria-modal": "true",
       "aria-labelledby": titleId,
-      "aria-describedby": descriptionId,
+      "aria-describedby": gpcApplied
+        ? `${descriptionId} ${statusId}`
+        : descriptionId,
       tabindex: "-1",
     },
     [
@@ -92,13 +109,7 @@ export function createOptOut(
         ]),
         close,
       ]),
-      el("div", { class: "lc-modal-body" }, [
-        el("p", { class: "lc-text", id: descriptionId }, [
-          context.t(
-            alreadyOptedOut ? "ui.optOut.done" : "ui.optOut.description",
-          ),
-        ]),
-      ]),
+      el("div", { class: "lc-modal-body" }, body),
       el("div", { class: "lc-modal-foot" }, [
         el("div", { class: "lc-actions" }, actionRow),
       ]),

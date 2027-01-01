@@ -2,11 +2,11 @@
 
 Maintainer-facing. `$VERSION` below is the version being released and
 `$SHA` its full 40-character commit SHA. The version lives in
-`scripts/release-config.mjs` (`RELEASE_VERSION`), in each package
-manifest, and in each package's `tsup.config.ts` license banner; bump all
-three, and add the dated `CHANGELOG.md` section, before preparing
-anything — `release:prepare` reads its release notes from that section
-and refuses a non-empty `[Unreleased]`.
+`scripts/release-config.mjs` (`RELEASE_VERSION`), root `package.json`, each
+package manifest, and each package's `tsup.config.ts` license banner; bump all
+four, and add the dated `CHANGELOG.md` section, before preparing anything —
+`release:prepare` reads its release notes from that section and refuses a
+non-empty `[Unreleased]`.
 
 `release:check` derives both the expected banner and the expected
 manifest version from `RELEASE_VERSION`, so a missed bump fails there
@@ -29,7 +29,7 @@ git checkout --detach $SHA
 pnpm install --frozen-lockfile
 pnpm check
 git status --porcelain=v1 --untracked-files=all   # must print nothing
-pnpm release:prepare -- --expected-sha $SHA --output /abs/path/release-out
+pnpm release:prepare --expected-sha $SHA --output /abs/path/release-out
 ```
 
 This builds the workspace once, packs each package once with lifecycle
@@ -81,7 +81,7 @@ step left you in:
 
 ```sh
 cd /path/to/libreconsent
-pnpm registry:consumer-gate -- \
+pnpm registry:consumer-gate \
   --approval /abs/path/release-out/release-manifest.json \
   --output /abs/path/consumer-out
 ```

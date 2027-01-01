@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // Theme Studio — interactive customizer for the libreconsent banner.
 //
 // Plain browser script: loads after the /dist/ IIFE bundles, exercises the
@@ -120,7 +121,7 @@ const PRESETS = [
     colors: {
       bg: "#fff7f0",
       fg: "#3a2230",
-      muted: "#8a6a72",
+      muted: "#7d5e66",
       surface: "#ffeede",
       border: "#f0d5bd",
       accent: "#b8431c",
@@ -136,7 +137,7 @@ const PRESETS = [
     colors: {
       bg: "#fff0f6",
       fg: "#46232f",
-      muted: "#9c6b7d",
+      muted: "#805263",
       surface: "#ffe0ec",
       border: "#f7c2d8",
       accent: "#d6336c",
@@ -203,7 +204,7 @@ function defaultState() {
     layout: "bar-bottom",
     theme: "auto",
     fab: true,
-    fabPos: "bottom-start",
+    fabPos: "bottom-end",
     locale: "en",
     colors: {},
     overlayAlpha: 55,
@@ -448,6 +449,11 @@ function renderBadges() {
       b: effectiveColor("accent"),
     },
     { key: "muted-bg", a: effectiveColor("muted"), b: effectiveColor("bg") },
+    {
+      key: "muted-surface",
+      a: effectiveColor("muted"),
+      b: effectiveColor("surface"),
+    },
   ];
   for (const { key, a, b } of rows) {
     const row = panel.querySelector(`[data-contrast="${key}"]`);
@@ -636,7 +642,8 @@ let panel = null;
 let cssEl = null;
 let jsEl = null;
 
-function render() {
+function render(options = {}) {
+  const { syncHash = true } = options;
   applyVars();
   if (mountedKey !== mountKey()) {
     remount();
@@ -645,7 +652,9 @@ function render() {
   renderBadges();
   cssEl.textContent = buildCss();
   jsEl.textContent = buildJs();
-  history.replaceState(null, "", `#${serializeState()}`);
+  if (syncHash) {
+    history.replaceState(null, "", `#${serializeState()}`);
+  }
 }
 
 function resetAll() {
@@ -653,21 +662,31 @@ function resetAll() {
   activePreset = "default";
   remount();
   history.replaceState(null, "", location.pathname);
-  render();
+  render({ syncHash: false });
 }
 
 // ---- Clipboard ----------------------------------------------------------
 
+const copyTimers = new WeakMap();
+
 async function copy(text, btn) {
   try {
     await navigator.clipboard.writeText(text);
-    const original = btn.textContent;
+    if (!btn.dataset.label) {
+      btn.dataset.label = btn.textContent;
+    }
+    const existingTimer = copyTimers.get(btn);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
     btn.textContent = "Copied!";
     btn.dataset.copied = "true";
-    window.setTimeout(() => {
-      btn.textContent = original;
+    const timer = window.setTimeout(() => {
+      btn.textContent = btn.dataset.label;
       delete btn.dataset.copied;
+      copyTimers.delete(btn);
     }, 1500);
+    copyTimers.set(btn, timer);
   } catch {
     /* clipboard unavailable */
   }

@@ -9,7 +9,7 @@ import { type Banner, createBanner } from "./banner";
 import type { RenderContext } from "./context";
 import { el, whenBodyReady } from "./dom";
 import { activeElement, focusFirst, trapFocus } from "./focus";
-import { buildDictionary, resolveLocale, translate } from "./i18n";
+import { buildDictionary, hasOwn, resolveLocale, translate } from "./i18n";
 import { type Choices, createPreferences, type Preferences } from "./modal";
 import { createOptOut, type OptOut } from "./opt-out";
 import type { NormalizedUiOptions } from "./options";
@@ -95,11 +95,11 @@ export class UiController {
   // One field per surface: several layers can be trapped at the same time (a
   // modal-layout banner sits behind an open dialog), so a single field would
   // lose the first release function and leak its listener.
-  private bannerTrap: (() => void) | null = null;
+  private bannerTrap: ((restoreFocus?: boolean) => void) | null = null;
 
-  private preferencesTrap: (() => void) | null = null;
+  private preferencesTrap: ((restoreFocus?: boolean) => void) | null = null;
 
-  private optOutTrap: (() => void) | null = null;
+  private optOutTrap: ((restoreFocus?: boolean) => void) | null = null;
 
   private fab: HTMLElement | null = null;
 
@@ -116,7 +116,7 @@ export class UiController {
     const prefix = `lc${instances}`;
     this.context = {
       t: (key) => translate(dictionary, key),
-      id: (suffix) => `${prefix}-${suffix.replace(/\s+/g, "_")}`,
+      id: (suffix) => `${prefix}-${encodeURIComponent(suffix)}`,
       layout: options.layout,
     };
 
@@ -245,10 +245,16 @@ export class UiController {
       return;
     }
     const restoreTo = activeElement();
-    const optOut = createOptOut(this.context, this.optedOut(), {
-      confirm: () => this.api.setConsent({ categories: this.deniedAds() }),
-      close: () => this.closeOptOut(true),
-    });
+    const consent = this.api.getConsent();
+    const optOut = createOptOut(
+      this.context,
+      this.optedOut(consent),
+      consent?.gpcApplied === true,
+      {
+        confirm: () => this.api.setConsent({ categories: this.deniedAds() }),
+        close: () => this.closeOptOut(true),
+      },
+    );
     this.optOut = optOut;
     // Hidden rather than removed, for the same reason as the preferences layer:
     // focus restore needs its target still connected to the document.
@@ -275,11 +281,11 @@ export class UiController {
       return;
     }
     this.disposed = true;
-    this.optOutTrap?.();
+    this.optOutTrap?.(false);
     this.optOutTrap = null;
-    this.preferencesTrap?.();
+    this.preferencesTrap?.(false);
     this.preferencesTrap = null;
-    this.bannerTrap?.();
+    this.bannerTrap?.(false);
     this.bannerTrap = null;
     for (const release of this.teardown.splice(0)) {
       release();
@@ -326,11 +332,13 @@ export class UiController {
   }
 
   /** Whether an active state already denies every ad category. */
-  private optedOut(): boolean {
-    const consent = this.api.getConsent();
+  private optedOut(consent: ConsentState | null): boolean {
     return (
       consent !== null &&
-      this.adCategoryIds().every((id) => consent.categories[id] !== true)
+      this.adCategoryIds().every(
+        (id) =>
+          !hasOwn(consent.categories, id) || consent.categories[id] !== true,
+      )
     );
   }
 
@@ -437,9 +445,12 @@ export class UiController {
     return this.config.categories.some(
       (category) =>
         !category.readonly &&
-        (state.categories[category.id] === true ||
+        ((hasOwn(state.categories, category.id) &&
+          state.categories[category.id] === true) ||
           category.services.some(
-            (service) => state.services[service.id] === true,
+            (service) =>
+              hasOwn(state.services, service.id) &&
+              state.services[service.id] === true,
           )),
     )
       ? "extended"
@@ -471,14 +482,22 @@ export class UiController {
           "data-lc-position": this.options.floatingButtonPosition,
         },
         [
-          el("span", { class: "lc-fab-icon" }),
+          el("span", { class: "lc-fab-icon", "aria-hidden": "true" }),
           el("span", { class: "lc-fab-label" }, [label]),
         ],
       );
+    const gpcHonored = state.gpcApplied === true;
+    if (gpcHonored) {
+      button.setAttribute("data-lc-gpc", "honored");
+    } else {
+      button.removeAttribute("data-lc-gpc");
+    }
     button.setAttribute("data-lc-consent", level);
     button.setAttribute(
       "aria-label",
-      `${label}. ${this.context.t(`ui.settings.${level}`)}`,
+      `${label}. ${this.context.t(`ui.settings.${level}`)}${
+        gpcHonored ? `. ${this.context.t("ui.settings.gpcHonored")}` : ""
+      }`,
     );
     if (this.fab) {
       return;

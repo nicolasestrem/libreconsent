@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { expect, type Page, test } from "@playwright/test";
 
 /**
@@ -185,6 +186,46 @@ test.describe("Global Privacy Control context (US-1)", () => {
 
     expect(requested).toContain("/us-only-site/analytics.js");
     expect(requested).not.toContain("/us-only-site/ads.js");
+  });
+
+  test("surfaces GPC-honored status in the opt-out dialog and settings button (CA § 7025(c)(6))", async ({
+    page,
+  }) => {
+    await page.addInitScript(defineGlobalPrivacyControl);
+    await openFixture(page);
+
+    const fab = page.locator('.lc-fab[data-lc-gpc="honored"]');
+    await expect(fab).toBeVisible();
+    await expect(fab).toHaveAttribute("data-lc-consent", "extended");
+    await expect(fab).toHaveText("Cookie settings");
+    await expect(fab).toHaveAttribute(
+      "aria-label",
+      "Cookie settings. Optional cookies allowed. Opt-Out Request Honored (GPC)",
+    );
+
+    await page.locator("#do-not-sell").click();
+    const dialog = page.locator("[data-lc-optout]");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-lc-action="opt-out"]')).toHaveCount(0);
+
+    const status = dialog.locator('[role="status"]');
+    await expect(status).toBeVisible();
+    await expect(status).toHaveText(
+      "Opt-Out Request Honored: your Global Privacy Control signal was applied.",
+    );
+
+    const textId = await dialog.locator(".lc-text").getAttribute("id");
+    const statusId = await status.getAttribute("id");
+    expect(textId).toBeTruthy();
+    expect(statusId).toBeTruthy();
+    const describedBy = (
+      (await dialog.getAttribute("aria-describedby")) ?? ""
+    ).split(/\s+/);
+    expect(describedBy).toContain(textId);
+    expect(describedBy).toContain(statusId);
+
+    // Nothing is stored: the signal is re-read on every load (CORE-8).
+    expect(await consentCookie(page)).toBeUndefined();
   });
 });
 

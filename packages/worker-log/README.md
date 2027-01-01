@@ -34,26 +34,59 @@ The request must:
 - carry an exact configured `Origin`; missing, `null`, and unlisted origins are
   rejected without CORS headers;
 - have a payload `host` equal to that Origin's host;
-- use `Content-Type: application/json` and stay at or below 16 KiB;
-- contain no unknown fields and pass strict UUIDv4, positive-integer revision,
-  boolean-category, ISO timestamp, and action validation.
+- use `Content-Type: application/json`, valid UTF-8 (fatal decoding rejects
+  invalid byte sequences with `400`), valid RFC 9110 `Content-Length`
+  (malformed, conflicting, or mismatched values return `400`; consistent
+  duplicates are accepted; oversized returns `413`), and stay at or below
+  16 KiB;
+- contain no unknown fields and pass strict UUIDv4 (normalized to lowercase for
+  rate limiting and storage), positive-integer revision, boolean-category, ISO
+  timestamp, and action validation.
 
 Allowed origins receive CORS headers. A successful insert returns
 `201 {"stored":true}`. The `RECEIPT_RATE_LIMITER` binding permits 30 requests
-per minute for each `Origin + consentId`; excess requests return 429. Cloudflare
-rate limiting is deliberately permissive/eventually consistent and scoped per
-Cloudflare location, so it is abuse resistance rather than a global accounting
-limit. Its key contains no IP address.
+per minute for each `Origin + consentId` (canonical lowercase UUIDv4); excess
+requests return 429. Cloudflare
+rate limiting is deliberately permissive/eventually consistent: `wrangler.example.jsonc`
+omits `scope`, so Cloudflare counts requests per location by default. Operators
+who want cross-location counting may optionally set `"scope": "global"` on the
+`RECEIPT_RATE_LIMITER` binding (the only allowed value in Wrangler 4's config
+schema). Either way it is abuse resistance rather than an exact accounting
+limit, and its key contains no IP address.
 
 `GET /receipts/:consentId` requires
-`Authorization: Bearer <AUDIT_BEARER_TOKEN>`. It returns the consent ID and its
-ascending receipt trail; an unknown valid ID has an empty trail. The internal
-numeric row ID is never returned. Every JSON response carries
+`Authorization: Bearer <AUDIT_BEARER_TOKEN>`. Malformed percent-encoding in
+`:consentId` (such as `%E0%A4%A`, `%`, or `%ZZ`) returns `400`, checked strictly
+after the `401` bearer-authorization check so unauthenticated callers gain no
+auth oracle. Valid UUIDv4 IDs are normalized to lowercase before querying D1;
+see [Upgrade](#upgrade) for deployments that already hold receipts. It returns
+the canonical lowercase
+consent ID and its ascending receipt trail; an unknown valid ID has an empty
+trail. The internal numeric row ID is never returned. Every JSON response carries
 `Cache-Control: no-store`.
 
 The example explicitly disables Workers observability. Do not enable invocation
 logging for this Worker: request URLs contain consent IDs and retrieval headers
 contain the bearer credential. D1 is the intentionally minimal audit store.
+
+## Upgrade
+
+Releases after `1.1.1` store and query consent IDs in lowercase. Receipts that an
+earlier release stored with uppercase hex digits are rewritten by
+`migrations/0002_lowercase_consent_id.sql`. Until it has run, retrieving such an
+ID returns `200` with an empty trail, exactly like an unknown ID. The core client
+only ever sends lowercase IDs, so this concerns receipts posted by other clients.
+
+Copy the new `migrations/` directory next to your configuration, deploy the new
+Worker, then apply the migration:
+
+```sh
+pnpm exec wrangler deploy --config worker-log/wrangler.jsonc
+pnpm exec wrangler d1 migrations apply DB --remote --config worker-log/wrangler.jsonc
+```
+
+Deploying first matters: the old Worker keeps storing IDs as received, so a
+migration applied before it is replaced can miss receipts written in between.
 
 ## Deploy
 
@@ -75,7 +108,10 @@ bindings, plus a current authenticated Wrangler.
    Set the returned D1 `database_id`, choose an unused numeric rate-limit
    `namespace_id`, and replace `ALLOWED_ORIGINS` with a comma-separated list
    of exact HTTP(S) origins. Keep account IDs and deployment-specific
-   configuration out of version control.
+   configuration out of version control. The example uses
+   `compatibility_date: "2026-12-17"` and omits redundant `nodejs_compat`
+   (zero Node APIs are used, verified under
+   `["no_nodejs_compat", "no_nodejs_compat_v2"]`).
 
 3. Set the bearer secret. Do not put it in Wrangler configuration:
 
@@ -159,7 +195,7 @@ empty. There is no test-only purge HTTP route.
 - MIT-licensed, with no shipped runtime npm dependencies, and not required by
   core. Consent management works exactly the same without it.
 - The package-root ESM/default export and public TypeScript declarations are
-  the only module API; deep imports are unsupported.
+  the only module API (`"sideEffects": false`); deep imports are unsupported.
 - The packaged example deploys the built `dist/index.js`, and `prepack`
   rebuilds that artifact. The tarball includes only the ESM bundle,
   declarations, migration, example Wrangler configuration, README, LICENSE, and

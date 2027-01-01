@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { expect, type Page, test } from "@playwright/test";
 
 interface ConsentControls {
@@ -71,6 +72,84 @@ test("consent executes gated scripts in document order (BLK-1)", async ({
     "src-first",
     "inline-2",
   ]);
+});
+
+/** Adds gates ahead of the fixture's own, before the controller first scans. */
+async function prependGates(page: Page, markup: string): Promise<void> {
+  await page.addInitScript((html) => {
+    document.addEventListener("DOMContentLoaded", () => {
+      document.querySelector("main")?.insertAdjacentHTML("afterbegin", html);
+    });
+  }, markup);
+}
+
+test("gates in a removed container neither stall the page nor run after withdrawal (BLK-1)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<div id="view">
+      <script type="text/plain" data-cmp-category="analytics" src="/blocking-site/first.js"></script>
+      <script type="text/plain" data-cmp-category="analytics">window.__order.push("detached");</script>
+    </div>`,
+  );
+  await openFixture(page, "blocking-site");
+  const view = await page.evaluateHandle(() => {
+    const element = document.getElementById("view");
+    element?.remove();
+    return element;
+  });
+  await page.evaluate(acceptAll);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("async");
+  const order = await page.evaluate(executionOrder);
+
+  await page.evaluate(withdraw);
+  await view.evaluate((element) => {
+    if (element) {
+      document.body.append(element);
+    }
+  });
+  await expect(page.locator("#view script[type='text/plain']")).toHaveCount(2);
+  expect(await page.evaluate(executionOrder)).toEqual(order);
+});
+
+test("gates that never fire load or error do not stall later ones (BLK-1)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<script type="text/plain" data-cmp-category="analytics" nomodule src="/blocking-site/first.js"></script>
+    <script type="text/plain" data-cmp-category="analytics" data-cmp-type="text/template" src="/blocking-site/first.js"></script>
+    <script type="text/plain" data-cmp-category="analytics" data-cmp-type="module"></script>`,
+  );
+  await openFixture(page, "blocking-site");
+  await page.evaluate(acceptAll);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  const order = await page.evaluate(executionOrder);
+  expect(order.filter((marker) => marker !== "async")).toEqual([
+    "inline-1",
+    "src-first",
+    "inline-2",
+  ]);
+});
+
+test("an inline module refused by CSP does not stall later gates (BLK-2)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<script type="text/plain" data-cmp-category="analytics" data-cmp-type="module" nonce="wrong">window.__executed.push("refused");</script>`,
+  );
+  await openFixture(page, "csp-site");
+  await page.evaluate(acceptAll);
+
+  await expect
+    .poll(() => page.evaluate(executedScripts))
+    .toEqual(["config-nonce", "element-nonce"]);
+  expect(await page.evaluate(cspViolations)).toHaveLength(1);
 });
 
 test("iframe embeds render an i18n placeholder and load only on consent (BLK-3)", async ({
@@ -155,6 +234,89 @@ test("re-created scripts carry a nonce and satisfy CSP (BLK-2)", async ({
   const fab = page.locator(".lc-fab");
   await expect(fab).toBeVisible();
   await expect(fab).toHaveCSS("position", "fixed");
+});
+
+test("iframe placeholder satisfies strict style-src CSP and restores focus on keyboard activation (BLK-2, BLK-3)", async ({
+  page,
+}) => {
+  await openFixture(page, "csp-site");
+  expect(await page.evaluate(cspViolations)).toEqual([]);
+
+  const iframe = page.locator("iframe[data-cmp-src]");
+  const widget = page.locator("[data-cmp-placeholder]");
+  const placeholders = page.locator("[data-libreconsent-placeholder]");
+  const iframePlaceholder = placeholders.first();
+
+  await expect(iframe).toBeHidden();
+  expect(await iframe.getAttribute("src")).toBeNull();
+  await expect(widget).toBeHidden();
+  await expect(placeholders).toHaveCount(2);
+
+  for (let i = 0; i < 2; i += 1) {
+    const placeholder = placeholders.nth(i);
+    await expect(placeholder).toHaveAttribute("role", "region");
+    await expect(placeholder).toHaveAttribute("aria-label", "Blocked content");
+  }
+
+  // Non-vacuous check: style.cssText must actually apply under style-src 'self'.
+  await expect(iframePlaceholder).toHaveCSS("border-top-style", "solid");
+  await expect(iframePlaceholder).toHaveCSS("border-top-width", "1px");
+  await expect(iframePlaceholder).toHaveCSS("padding-top", "16px");
+  await expect(iframePlaceholder).toHaveCSS("text-align", "center");
+
+  const acceptButton = iframePlaceholder.getByRole("button", {
+    name: "Accept and load",
+  });
+  await acceptButton.focus();
+  await page.keyboard.press("Enter");
+
+  await expect(iframe).toBeVisible();
+  await expect(iframe).toHaveAttribute("src", "/blocking-site/embed.html");
+  await expect(iframe).toBeFocused();
+  await expect(iframe).not.toHaveAttribute("tabindex");
+  await expect(widget).toBeVisible();
+  await expect(placeholders).toHaveCount(0);
+  expect(await page.evaluate(executedScripts)).toEqual([]);
+  expect(await page.evaluate(cspViolations)).toEqual([]);
+});
+
+test("generic placeholder satisfies strict style-src CSP and restores focus with temporary tabindex (BLK-2, BLK-3)", async ({
+  page,
+}) => {
+  await openFixture(page, "csp-site");
+  expect(await page.evaluate(cspViolations)).toEqual([]);
+
+  const widget = page.locator("[data-cmp-placeholder]");
+  const widgetPlaceholder = page
+    .locator("[data-libreconsent-placeholder]")
+    .nth(1);
+
+  await expect(widget).toBeHidden();
+  await expect(widgetPlaceholder).toHaveAttribute("role", "region");
+  await expect(widgetPlaceholder).toHaveAttribute(
+    "aria-label",
+    "Blocked content",
+  );
+  await expect(widgetPlaceholder).toHaveCSS("border-top-style", "solid");
+  await expect(widgetPlaceholder).toHaveCSS("border-top-width", "1px");
+  await expect(widgetPlaceholder).toHaveCSS("padding-top", "16px");
+  await expect(widgetPlaceholder).toHaveCSS("text-align", "center");
+
+  const acceptButton = widgetPlaceholder.getByRole("button", {
+    name: "Accept and load",
+  });
+  await acceptButton.focus();
+  await page.keyboard.press("Enter");
+
+  await expect(widget).toBeVisible();
+  await expect(widget).toBeFocused();
+  await expect(widget).toHaveAttribute("tabindex", "-1");
+  await widget.evaluate((el) => {
+    (el as HTMLElement).blur();
+  });
+  await expect(widget).not.toHaveAttribute("tabindex");
+  expect(await page.evaluate(executedScripts)).toEqual([]);
+  expect(await page.evaluate(cspViolations)).toEqual([]);
 });
 
 /**

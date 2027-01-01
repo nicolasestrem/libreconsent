@@ -51,4 +51,4 @@ export function mount(api: ConsentApi, options?: UiOptions): UiHandle {
 }
 
 export { uiEn, uiFr } from "./dictionaries";
-export type { BannerLayout, Theme, UiOptions } from "./options";
+export type { BannerLayout, FabPosition, Theme, UiOptions } from "./options";

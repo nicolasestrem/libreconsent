@@ -1,0 +1,47 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      dev-dependencies:
+        applies-to: "version-updates"
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Deferred breaking majors — evaluate in dedicated PRs
+      - dependency-name: "typescript"
+        versions: [">=6.0.0"]
+      - dependency-name: "tsup"
+        versions: [">=9.0.0"]
+      - dependency-name: "size-limit"
+        versions: [">=14.0.0"]
+      - dependency-name: "@size-limit/file"
+        versions: [">=14.0.0"]
+      - dependency-name: "pnpm"
+        versions: [">=12.0.0"]

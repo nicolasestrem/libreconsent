@@ -7,9 +7,11 @@ import type {
 } from "@libreconsent/core";
 import { init } from "@libreconsent/core";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { activeElement, focusable } from "./focus";
-import { mount, type UiHandle } from "./index";
+import { activeElement, focusable, trapFocus } from "./focus";
+import { hasOwn } from "./i18n";
+import { type FabPosition, mount, type UiHandle, uiFr } from "./index";
 import type { UiOptions } from "./options";
+import { styles } from "./styles";
 
 const HOSTILE_LABEL = '<img src=x onerror="alert(1)">';
 
@@ -219,11 +221,11 @@ function modalAction(action: string): HTMLButtonElement {
 }
 
 function categoryInput(id: string): HTMLInputElement {
-  return find<HTMLInputElement>(`input[aria-labelledby$="-cat-${id}"]`);
+  return find<HTMLInputElement>(`input[id$="-in-cat-${id}"]`);
 }
 
 function serviceInput(id: string): HTMLInputElement {
-  return find<HTMLInputElement>(`input[aria-labelledby$="-svc-${id}"]`);
+  return find<HTMLInputElement>(`input[id$="-in-svc-${id}"]`);
 }
 
 /** True while the first layer is rendered but hidden behind another surface. */
@@ -435,7 +437,11 @@ describe("preferences second layer (UI-2, UI-7, CORE-6)", () => {
 
     expect(services).toHaveLength(2);
     expect(
-      services.map((item) => item.querySelector("span")?.textContent),
+      services.map(
+        (item) =>
+          item.querySelector(".lc-service-head label, .lc-service-head span")
+            ?.textContent,
+      ),
     ).toEqual(["Google Analytics", "Amplitude"]);
     expect(serviceInput("ga").type).toBe("checkbox");
     expect(serviceInput("amp").type).toBe("checkbox");
@@ -629,6 +635,228 @@ describe("preferences second layer (UI-2, UI-7, CORE-6)", () => {
     expect(categoryInput("marketing").checked).toBe(false);
     expect(categoryInput("functional").checked).toBe(true);
   });
+
+  test("associates native clickable labels with category and service checkboxes", async () => {
+    await render();
+    openPreferences();
+
+    const categoryHeading = find<HTMLElement>(
+      '[data-lc-category="analytics"] .lc-group-title',
+    );
+    const categoryLabel = categoryHeading.querySelector("label");
+    const analyticsCheckbox = categoryInput("analytics");
+    expect(categoryHeading.tagName).toBe("H3");
+    expect(categoryLabel?.getAttribute("for")).toBe(analyticsCheckbox.id);
+    expect(analyticsCheckbox.hasAttribute("aria-labelledby")).toBe(false);
+
+    categoryLabel?.click();
+    expect(analyticsCheckbox.checked).toBe(true);
+    expect(serviceInput("ga").checked).toBe(true);
+    expect(serviceInput("amp").checked).toBe(true);
+
+    const gaCheckbox = serviceInput("ga");
+    const gaLabel = find<HTMLLabelElement>(`label[for="${gaCheckbox.id}"]`);
+    expect(gaCheckbox.hasAttribute("aria-labelledby")).toBe(false);
+
+    gaLabel.click();
+    expect(gaCheckbox.checked).toBe(false);
+    expect(analyticsCheckbox.checked).toBe(true);
+    expect(analyticsCheckbox.indeterminate).toBe(true);
+  });
+
+  test("labels cookie tables with their service title element", async () => {
+    await render();
+    openPreferences();
+
+    const table = find<HTMLTableElement>(
+      '[data-lc-category="analytics"] .lc-table',
+    );
+    const labelledBy = table.getAttribute("aria-labelledby") ?? "";
+    expect(labelledBy).not.toBe("");
+    expect(find(`[id="${labelledBy}"]`).textContent).toBe("Google Analytics");
+  });
+
+  test("keeps readonly category services free of checkboxes and labels", async () => {
+    await render(
+      baseConfig({
+        categories: [
+          {
+            id: "necessary",
+            label: "category.analytics.label",
+            description: "category.analytics.description",
+            readonly: true,
+            services: [
+              {
+                id: "session",
+                label: "service.ga.label",
+                cookies: [{ name: "sid", purpose: "cookie.ga.purpose" }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    openPreferences();
+
+    const section = find<HTMLElement>('[data-lc-category="necessary"]');
+    expect(section.querySelector("input")).toBeNull();
+    expect(section.querySelector("label")).toBeNull();
+    const serviceTitle = section.querySelector(".lc-service-head span");
+    const table = section.querySelector(".lc-table");
+    expect(serviceTitle?.id).toBeTruthy();
+    expect(table?.getAttribute("aria-labelledby")).toBe(serviceTitle?.id);
+  });
+
+  test("preserves __proto__ category and service IDs as own properties when saving", async () => {
+    const { api } = await render(
+      baseConfig({
+        categories: [
+          {
+            id: "__proto__",
+            label: "category.functional.label",
+            description: "category.functional.description",
+          },
+          {
+            id: "analytics",
+            label: "category.analytics.label",
+            description: "category.analytics.description",
+            services: [{ id: "__proto__", label: "service.ga.label" }],
+          },
+        ],
+      }),
+    );
+    const setConsent = vi.spyOn(api, "setConsent");
+    openPreferences();
+
+    categoryInput("__proto__").click();
+    serviceInput("__proto__").click();
+    modalAction("save").click();
+
+    expect(setConsent).toHaveBeenCalledOnce();
+    const selection = setConsent.mock.calls[0]?.[0];
+    expect(selection?.categories !== undefined).toBe(true);
+    expect(selection?.services !== undefined).toBe(true);
+    expect(
+      selection?.categories ? hasOwn(selection.categories, "__proto__") : false,
+    ).toBe(true);
+    expect(
+      selection?.services ? hasOwn(selection.services, "__proto__") : false,
+    ).toBe(true);
+    expect(
+      selection?.categories
+        ? Reflect.get(selection.categories, "__proto__")
+        : undefined,
+    ).toBe(true);
+    expect(
+      selection?.services
+        ? Reflect.get(selection.services, "__proto__")
+        : undefined,
+    ).toBe(true);
+  });
+
+  test("generates distinct DOM IDs for whitespace, underscore, and repeated-space category and service IDs", async () => {
+    await render(
+      baseConfig({
+        categories: [
+          {
+            id: "a b",
+            label: "category.space.label",
+            description: "category.analytics.description",
+          },
+          {
+            id: "a_b",
+            label: "category.underscore.label",
+            description: "category.analytics.description",
+          },
+          {
+            id: "a  b",
+            label: "category.double.label",
+            description: "category.analytics.description",
+          },
+          {
+            id: "analytics",
+            label: "category.analytics.label",
+            description: "category.analytics.description",
+            services: [
+              {
+                id: "x y",
+                label: "service.space.label",
+                cookies: [{ name: "c_space", purpose: "cookie.ga.purpose" }],
+              },
+              {
+                id: "x_y",
+                label: "service.underscore.label",
+                cookies: [
+                  { name: "c_underscore", purpose: "cookie.gid.purpose" },
+                ],
+              },
+            ],
+          },
+        ],
+        i18n: {
+          default: "en",
+          translations: {
+            en: {
+              ...dictionary,
+              "category.space.label": "Cat Space",
+              "category.underscore.label": "Cat Underscore",
+              "category.double.label": "Cat Double",
+              "service.space.label": "Svc Space",
+              "service.underscore.label": "Svc Underscore",
+            },
+          },
+        },
+      }),
+    );
+    openPreferences();
+
+    const ids = findAll("[id]").map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => !/\s/.test(id))).toBe(true);
+
+    const spaceCheckbox = find<HTMLInputElement>(
+      '[data-lc-category="a b"] input.lc-check',
+    );
+    const underscoreCheckbox = find<HTMLInputElement>(
+      '[data-lc-category="a_b"] input.lc-check',
+    );
+    const doubleCheckbox = find<HTMLInputElement>(
+      '[data-lc-category="a  b"] input.lc-check',
+    );
+    const underscoreLabel = find<HTMLLabelElement>(
+      '[data-lc-category="a_b"] label',
+    );
+    underscoreLabel.click();
+
+    expect(underscoreCheckbox.checked).toBe(true);
+    expect(spaceCheckbox.checked).toBe(false);
+    expect(doubleCheckbox.checked).toBe(false);
+
+    const byId = (id: string): Element | null =>
+      findAll("[id]").find((element) => element.id === id) ?? null;
+
+    const tables = findAll<HTMLTableElement>(
+      '[data-lc-category="analytics"] .lc-table',
+    );
+    expect(tables).toHaveLength(2);
+    const resolvedTableNames = tables.map(
+      (table) => byId(table.getAttribute("aria-labelledby") ?? "")?.textContent,
+    );
+    expect(resolvedTableNames).toEqual(["Svc Space", "Svc Underscore"]);
+
+    const discloses = findAll<HTMLButtonElement>(
+      '[data-lc-category="analytics"] .lc-disclose',
+    );
+    expect(discloses).toHaveLength(2);
+    const panelIds = discloses.map(
+      (button) => button.getAttribute("aria-controls") ?? "",
+    );
+    expect(new Set(panelIds).size).toBe(2);
+    const panelCookies = panelIds.map(
+      (id) => byId(id)?.querySelector("tbody td")?.textContent,
+    );
+    expect(panelCookies).toEqual(["c_space", "c_underscore"]);
+  });
 });
 
 describe("region applicability (UI-2)", () => {
@@ -642,15 +870,15 @@ describe("region applicability (UI-2)", () => {
     const services = findAll('[data-lc-category="analytics"] .lc-service');
 
     expect(services).toHaveLength(2);
-    expect(query('input[aria-labelledby$="-svc-ga"]')).not.toBeNull();
-    expect(query('input[aria-labelledby$="-svc-frOnly"]')).not.toBeNull();
+    expect(query('input[id$="-in-svc-ga"]')).not.toBeNull();
+    expect(query('input[id$="-in-svc-frOnly"]')).not.toBeNull();
   });
 
   test("omits a service excluded by the resolved region", async () => {
     await render(regionConfig());
     openPreferences();
 
-    expect(query('input[aria-labelledby$="-svc-deOnly"]')).toBeNull();
+    expect(query('input[id$="-in-svc-deOnly"]')).toBeNull();
   });
 
   test("omits a category whose services are all excluded by the resolved region", async () => {
@@ -658,7 +886,7 @@ describe("region applicability (UI-2)", () => {
     openPreferences();
 
     expect(query('[data-lc-category="regional"]')).toBeNull();
-    expect(query('input[aria-labelledby$="-svc-usOnly"]')).toBeNull();
+    expect(query('input[id$="-in-svc-usOnly"]')).toBeNull();
     expect(query('[data-lc-category="analytics"]')).not.toBeNull();
   });
 });
@@ -776,6 +1004,127 @@ describe("focus management (UI-3)", () => {
 
     expect(query("[data-lc-banner]")).toBeNull();
     expect(press(banner, "Escape", false)).toBe(true);
+  });
+
+  test("traps Shift+Tab and Tab from initial container focus on a modal banner", async () => {
+    await render(baseConfig(), { layout: "modal" });
+    const banner = find<HTMLElement>("[data-lc-banner]");
+    expect(activeElement()).toBe(banner);
+
+    expect(press(banner, "Tab", true)).toBe(false);
+    expect(activeElement()).toBe(bannerAction("customize"));
+
+    banner.focus();
+    expect(press(banner, "Tab", false)).toBe(false);
+    expect(activeElement()).toBe(bannerAction("accept"));
+  });
+
+  test("traps Tab for single-control, empty, and outside focus without hijacking modifier shortcuts", () => {
+    const container = document.createElement("div");
+    container.tabIndex = -1;
+    const outside = document.createElement("button");
+    document.body.append(outside, container);
+
+    const releaseEmpty = trapFocus(container, () => {}, null);
+    container.focus();
+    expect(press(container, "Tab", false)).toBe(false);
+    expect(
+      container.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          ctrlKey: true,
+          cancelable: true,
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      container.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          altKey: true,
+          cancelable: true,
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      container.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          metaKey: true,
+          cancelable: true,
+        }),
+      ),
+    ).toBe(true);
+    releaseEmpty(false);
+
+    const only = document.createElement("button");
+    container.append(only);
+    const releaseSingle = trapFocus(container, () => {}, outside);
+    outside.focus();
+    expect(press(container, "Tab", true)).toBe(false);
+    expect(activeElement()).toBe(only);
+    outside.focus();
+    expect(press(container, "Tab", false)).toBe(false);
+    expect(activeElement()).toBe(only);
+    expect(press(only, "Tab", true)).toBe(false);
+    expect(activeElement()).toBe(only);
+    expect(press(only, "Tab", false)).toBe(false);
+    expect(activeElement()).toBe(only);
+
+    outside.focus();
+    releaseSingle(false);
+    expect(activeElement()).toBe(outside);
+  });
+
+  test("excludes hidden inputs and inert subtrees across shadow boundaries from focusable()", () => {
+    const host = document.createElement("div");
+    const shadow = host.attachShadow({ mode: "open" });
+    const hiddenInput = document.createElement("input");
+    hiddenInput.type = "hidden";
+    const upperHiddenInput = document.createElement("input");
+    upperHiddenInput.setAttribute("type", "HIDDEN");
+    const inertBtn = document.createElement("button");
+    inertBtn.setAttribute("inert", "");
+    const inertWrap = document.createElement("div");
+    inertWrap.setAttribute("inert", "");
+    const insideInert = document.createElement("button");
+    inertWrap.append(insideInert);
+    const hiddenWrap = document.createElement("div");
+    hiddenWrap.hidden = true;
+    const insideHidden = document.createElement("button");
+    hiddenWrap.append(insideHidden);
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    const visibleBtn = document.createElement("button");
+    shadow.append(
+      hiddenInput,
+      upperHiddenInput,
+      inertBtn,
+      inertWrap,
+      hiddenWrap,
+      checkbox,
+      visibleBtn,
+    );
+    document.body.append(host);
+
+    expect(focusable(shadow)).toEqual([checkbox, visibleBtn]);
+
+    host.setAttribute("inert", "");
+    expect(focusable(shadow)).toEqual([]);
+  });
+
+  test("does not restore focus to the opener when unmounted with an open dialog", async () => {
+    const { api, handle } = await render();
+    api.acceptAll();
+    const opener = pageOpener();
+    opener.focus();
+    opener.click();
+    expect(activeElement()).not.toBe(opener);
+
+    handle.unmount();
+    activeHandles.clear();
+
+    expect(activeElement()).not.toBe(opener);
   });
 });
 
@@ -925,6 +1274,19 @@ describe("persistent re-entry (UI-5)", () => {
     expect(query("[data-lc-banner]")).toBeNull();
     expect(query("[data-lc-preferences]")).toBeNull();
   });
+
+  test("hides the decorative floating button icon from assistive technology", async () => {
+    const { api } = await render();
+
+    api.acceptAll();
+
+    expect(find(".lc-fab-icon").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  test("re-exports FabPosition from the package root", () => {
+    const positions: FabPosition[] = ["bottom-start", "bottom-end"];
+    expect(positions).toHaveLength(2);
+  });
 });
 
 describe("mount lifecycle (UI-6)", () => {
@@ -946,6 +1308,70 @@ describe("mount lifecycle (UI-6)", () => {
     expect(find("[data-lc-banner] .lc-title").textContent).toBe(
       "We value your privacy",
     );
+  });
+
+  test("scopes the hidden rule to .lc-root in light-DOM mode", async () => {
+    await render(baseConfig(), { shadow: false });
+
+    const sheetText = Array.from(document.adoptedStyleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText))
+      .join("\n");
+    const styleText = Array.from(document.head.querySelectorAll("style"))
+      .map((node) => node.textContent ?? "")
+      .join("\n");
+    const css = `${sheetText}\n${styleText}`;
+
+    const collectSelectors = (rules: CSSRuleList): string[] =>
+      Array.from(rules).flatMap((rule) => {
+        if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) {
+          return collectSelectors(rule.cssRules);
+        }
+        if ("selectorText" in rule && typeof rule.selectorText === "string") {
+          return rule.selectorText.split(",").map((s) => s.trim());
+        }
+        return [];
+      });
+    const adoptedSelectors = Array.from(document.adoptedStyleSheets).flatMap(
+      (sheet) => collectSelectors(sheet.cssRules),
+    );
+    expect(adoptedSelectors.filter((s) => s === "[hidden]")).toEqual([]);
+    expect(/(?:^|[}{\n])\s*\[hidden\]\s*[,{]/.test(styleText)).toBe(false);
+    expect(
+      css.includes(".lc-root [hidden]") &&
+        !/(?:^|[}{\n])\s*\[hidden\]\s*[,{]/.test(css),
+    ).toBe(true);
+  });
+
+  test("preserves Safari-safe modal centering, box/modal column flex, overflow wrapping, and FAB polish in styles", () => {
+    expect(styles).toMatch(
+      /\.lc-overlay\s*\{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*flex-start;/,
+    );
+    expect(styles).not.toMatch(/\.lc-overlay\s*\{[^}]*align-items:\s*center;/);
+    expect(styles).toMatch(
+      /\.lc-modal,\s*\.lc-banner\[data-layout="modal"\]\s*\{[^}]*margin:\s*auto;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-banner\[data-layout="box"\]\s*\.lc-inner,\s*\.lc-banner\[data-layout="modal"\]\s*\.lc-inner\s*\{[^}]*flex-wrap:\s*nowrap;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-banner\[data-layout="box"\]\s*\.lc-copy,\s*\.lc-banner\[data-layout="modal"\]\s*\.lc-copy\s*\{[^}]*flex:\s*0\s+0\s+auto;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-banner\[data-layout="box"\][^}]*max-block-size:\s*calc\(100dvh - var\(--lc-space\) - max\(var\(--lc-space\), env\(safe-area-inset-bottom, 0px\)\)\);/,
+    );
+    expect(styles).toMatch(
+      /\.lc-group,\s*\.lc-service\s*\{[^}]*min-inline-size:\s*0;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-group-title,\s*\.lc-service-head label,\s*\.lc-service-head span,\s*\.lc-group-desc\s*\{[^}]*overflow-wrap:\s*anywhere;/,
+    );
+    expect(styles).toMatch(
+      /\.lc-fab-label\s*\{[^}]*line-height:\s*calc\(2\.5rem - 4px\);/,
+    );
+    expect(styles).toMatch(
+      /\.lc-fab-label\s*\{[^}]*max-inline-size:\s*calc\(100dvw - 2 \* max\(var\(--lc-fab-inset\), env\(safe-area-inset-left, 0px\), env\(safe-area-inset-right, 0px\)\) - 3\.5rem\);/,
+    );
+    expect(styles).not.toContain(".lc-fab:hover, .lc-fab:focus-visible");
   });
 
   test("mounts into a configured container element", async () => {
@@ -1354,6 +1780,88 @@ describe("US opt-out dialog (US-1, US-2, US-3)", () => {
 
     expect(press(dialog, "Escape", false)).toBe(true);
   });
+
+  test("does not restore focus to the Do Not Sell link when unmounted", async () => {
+    const link = doNotSellLink();
+    const { handle } = await render(usConfig());
+    link.focus();
+    link.click();
+    expect(activeElement()).not.toBe(link);
+
+    handle.unmount();
+    activeHandles.clear();
+
+    expect(activeElement()).not.toBe(link);
+  });
+
+  test("surfaces GPC-honored status in the opt-out dialog and re-entry button (CA § 7025(c)(6))", async () => {
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      globalPrivacyControl: true,
+    });
+    const link = doNotSellLink();
+    await render(usConfig());
+
+    const fab = find(".lc-fab");
+    expect(query("[data-lc-banner]")).toBeNull();
+    expect(fab.getAttribute("data-lc-gpc")).toBe("honored");
+    expect(fab.getAttribute("data-lc-consent")).toBe("extended");
+    expect(fab.textContent).toBe("Cookie settings");
+    expect(fab.getAttribute("aria-label")).toBe(
+      "Cookie settings. Optional cookies allowed. Opt-Out Request Honored (GPC)",
+    );
+
+    link.click();
+    const dialog = optOutDialog();
+    const status = find('[data-lc-optout] [role="status"]');
+    expect(status.textContent).toContain("Opt-Out Request Honored");
+    const describedBy = (dialog.getAttribute("aria-describedby") ?? "").split(
+      /\s+/,
+    );
+    expect(describedBy).toContain(status.id);
+    expect(describedBy).toContain(find("[data-lc-optout] .lc-text").id);
+    expect(query('[data-lc-optout] [data-lc-action="opt-out"]')).toBeNull();
+    expect(stored()).toBeNull();
+    expect(document.cookie).toBe("");
+  });
+
+  test("translates GPC-honored status into French without hardcoded English (CA § 7025(c)(6), G-5)", async () => {
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      globalPrivacyControl: true,
+    });
+    const { handle } = await render(usConfig(), { locale: "fr" });
+
+    expect(find(".lc-fab").getAttribute("aria-label")).toBe(
+      `Réglages cookies. Cookies optionnels autorisés. ${uiFr["ui.settings.gpcHonored"]}`,
+    );
+
+    handle.showOptOut();
+    const status = find('[data-lc-optout] [role="status"]');
+    expect(status.textContent).toBe(uiFr["ui.optOut.gpcHonored"]);
+    expect(status.textContent).not.toContain("Opt-Out Request Honored");
+  });
+
+  test("clears GPC-honored status after an explicit consent decision", async () => {
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      globalPrivacyControl: true,
+    });
+    const { api, handle } = await render(usConfig());
+    expect(find(".lc-fab").getAttribute("data-lc-gpc")).toBe("honored");
+
+    api.setConsent({ categories: { marketing: false } });
+
+    const fab = find(".lc-fab");
+    expect(fab.hasAttribute("data-lc-gpc")).toBe(false);
+    expect(fab.getAttribute("aria-label")).toBe(
+      "Cookie settings. Optional cookies allowed",
+    );
+
+    handle.showOptOut();
+    expect(query('[data-lc-optout] [role="status"]')).toBeNull();
+    expect(query('[data-lc-optout] [data-lc-action="opt-out"]')).toBeNull();
+  });
 });
 
 describe("markup safety (G-6)", () => {
@@ -1373,9 +1881,12 @@ describe("markup safety (G-6)", () => {
     const title = find<HTMLElement>(
       '[data-lc-category="marketing"] .lc-group-title',
     );
+    const label = title.firstElementChild;
 
     expect(title.textContent).toBe(HOSTILE_LABEL);
-    expect(title.children).toHaveLength(0);
+    expect(title.children).toHaveLength(1);
+    expect(label?.tagName).toBe("LABEL");
+    expect(label?.children).toHaveLength(0);
     expect(query("img")).toBeNull();
   });
 

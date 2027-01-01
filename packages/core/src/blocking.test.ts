@@ -378,9 +378,10 @@ describe("gated script execution (BLK-1)", () => {
     // The diverted URL is DOM text: whatever sits in the attribute when the
     // grant lands. Restoring it must never hand a script-executing scheme
     // (`javascript:`, `data:`) to the replacement's src, so a tampered gate
-    // is re-created sourceless instead of executed.
+    // fails closed without inserting an empty tag or stalling later gates.
     document.body.innerHTML = `
       <script type="text/plain" data-cmp-category="analytics" id="hijacked" data-cmp-src="javascript:alert(1)"></script>
+      <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
     `;
     const api = start(baseConfig());
     await waitForReady(api);
@@ -388,18 +389,23 @@ describe("gated script execution (BLK-1)", () => {
     api.acceptAll();
     await flushChain();
 
-    expect(stillGated("hijacked")).toBe(false);
+    expect(stillGated("hijacked")).toBe(true);
     expect(script("hijacked").hasAttribute("src")).toBe(false);
+    expect(script("hijacked").getAttribute("data-cmp-src")).toBe(
+      "javascript:alert(1)",
+    );
     expect(script("hijacked").textContent).toBe("");
+    expect(stillGated("after")).toBe(false);
   });
 
   test("re-creates a declarative gate only onto an http(s) src", async () => {
     // A gate's own `src` is DOM text exactly like `data-cmp-src`. Copying the
     // author's attributes onto the replacement must not carry a
-    // script-executing scheme (`data:`) through, or a tampered gate executes
-    // payload code on grant.
+    // script-executing scheme (`data:`) through, so the inert original stays
+    // untouched without stalling later gates.
     document.body.innerHTML = `
       <script type="text/plain" data-cmp-category="analytics" id="data-src" src="data:text/javascript,window.pwned=1"></script>
+      <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
     `;
     const api = start(baseConfig());
     await waitForReady(api);
@@ -407,8 +413,122 @@ describe("gated script execution (BLK-1)", () => {
     api.acceptAll();
     await flushChain();
 
-    expect(stillGated("data-src")).toBe(false);
-    expect(script("data-src").hasAttribute("src")).toBe(false);
+    expect(stillGated("data-src")).toBe(true);
+    expect(script("data-src").getAttribute("type")).toBe("text/plain");
+    expect(stillGated("after")).toBe(false);
+  });
+
+  test.each([
+    {
+      name: "empty src with inline body",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="bad" src="">window.pwned=1;</script>',
+    },
+    {
+      name: "whitespace src with inline body",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="bad" src="   ">window.pwned=1;</script>',
+    },
+    {
+      name: "vbscript src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="bad" src="vbscript:msgbox(1)"></script>',
+    },
+    {
+      name: "blob data-cmp-src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="bad" data-cmp-src="blob:https://example.test/id"></script>',
+    },
+    {
+      name: "rejected data-cmp-src with inline body",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="bad" data-cmp-src="javascript:alert(1)">window.pwned=1;</script>',
+    },
+    {
+      name: "rejected async src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="bad" src="javascript:alert(1)" async></script>',
+    },
+    {
+      name: "rejected module data-cmp-src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" data-cmp-type="module" id="bad" data-cmp-src="data:text/javascript,1"></script>',
+    },
+    {
+      name: "valid src with rejected data-cmp-src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="bad" src="https://ok.test/a.js" data-cmp-src="javascript:alert(1)"></script>',
+    },
+  ])(
+    "fails closed on $name without stalling trailing gates",
+    async ({ markup }) => {
+      document.body.innerHTML = `
+        ${markup}
+        <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
+      `;
+      const api = start(baseConfig());
+      await waitForReady(api);
+
+      api.acceptAll();
+      await flushChain();
+
+      expect(stillGated("bad")).toBe(true);
+      expect(stillGated("after")).toBe(false);
+    },
+  );
+
+  test("does not trigger reloadOnWithdraw for a script rejected by restorableSource", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="analytics" id="bad" data-cmp-src="javascript:alert(1)"></script>
+    `;
+    const reload = vi.fn();
+    const built = harness({ blocking: { reloadOnWithdraw: true } });
+    controllerFor(built, reload);
+
+    built.emit(decision({ necessary: true, analytics: true }));
+    await flushChain();
+    built.emit(decision({ necessary: true, analytics: false }));
+    await flushChain();
+
+    expect(stillGated("bad")).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    {
+      name: "protocol-relative src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="ok" src="//cdn.test/a.js"></script>',
+      expected: "//cdn.test/a.js",
+    },
+    {
+      name: "http src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="ok" src="http://example.test/a.js"></script>',
+      expected: "http://example.test/a.js",
+    },
+    {
+      name: "https src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="ok" src="https://example.test/a.js"></script>',
+      expected: "https://example.test/a.js",
+    },
+    {
+      name: "rejected src with valid data-cmp-src",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="ok" src="javascript:alert(1)" data-cmp-src="https://ok.test/b.js"></script>',
+      expected: "https://ok.test/b.js",
+    },
+  ])("restores $name verbatim on grant", async ({ markup, expected }) => {
+    document.body.innerHTML = markup;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(stillGated("ok")).toBe(false);
+    expect(script("ok").getAttribute("src")).toBe(expected);
   });
 
   test("restores a relative diverted source exactly as the author wrote it", async () => {
@@ -660,6 +780,155 @@ describe("gated script execution (BLK-1)", () => {
     expect(detached.getAttribute("type")).toBe("text/plain");
     expect(stillGated("kept")).toBe(false);
   });
+
+  test("skips a gate inside a detached container and keeps it eligible", async () => {
+    // The gate still has a parent here, so only its connection to the document
+    // tells that a replacement would never load, and would run outside consent
+    // if the container came back after a withdrawal.
+    document.body.innerHTML = `
+      <div id="view">
+        <script type="text/plain" data-cmp-category="analytics" id="detached" src="/detached.js"></script>
+      </div>
+      <script type="text/plain" data-cmp-category="analytics" id="kept">window.keptRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+    const view = byId("view");
+    const detached = script("detached");
+    view.remove();
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(view.firstElementChild).toBe(detached);
+    expect(stillGated("kept")).toBe(false);
+
+    api.withdraw();
+    document.body.append(view);
+    await flushChain();
+    expect(stillGated("detached")).toBe(true);
+
+    api.acceptAll();
+    await flushChain();
+    expect(stillGated("detached")).toBe(false);
+  });
+
+  test("runs the rest of a round after one gate fails, then retries that gate", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="analytics" id="doomed">window.doomedRan = true;</script>
+      <script type="text/plain" data-cmp-category="analytics" id="next">window.nextRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    const createElement = vi
+      .spyOn(document, "createElement")
+      .mockImplementationOnce(() => {
+        throw new Error("re-creation failed");
+      });
+    api.acceptAll();
+    await flushChain();
+    createElement.mockRestore();
+
+    expect(stillGated("doomed")).toBe(true);
+    expect(stillGated("next")).toBe(false);
+
+    api.withdraw();
+    api.acceptAll();
+    await flushChain();
+    expect(stillGated("doomed")).toBe(false);
+  });
+
+  test.each([
+    {
+      name: "a nomodule script",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" nomodule src="/legacy.js"></script>',
+    },
+    {
+      name: "an unrecognized data-cmp-type",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="text/template" src="/view.html"></script>',
+    },
+    {
+      name: "an empty inline module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="module"></script>',
+    },
+  ])(
+    "does not wait for $name, which never fires load or error",
+    async ({ markup }) => {
+      document.body.innerHTML = `
+        ${markup}
+        <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
+      `;
+      const api = start(baseConfig());
+      await waitForReady(api);
+
+      api.acceptAll();
+      await flushChain();
+
+      expect(stillGated("silent")).toBe(false);
+      expect(stillGated("after")).toBe(false);
+    },
+  );
+
+  test.each([
+    {
+      name: "a JavaScript MIME type",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type=" Text/JavaScript " src="/slow.js"></script>',
+    },
+    {
+      name: "an external module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="module" src="/slow.js"></script>',
+    },
+    {
+      name: "an inline module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="Module">window.slowRan = true;</script>',
+    },
+  ])("still waits for $name to load", async ({ markup }) => {
+    document.body.innerHTML = `
+      ${markup}
+      <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    api.acceptAll();
+    await flushChain();
+    expect(stillGated("slow")).toBe(false);
+    expect(stillGated("after")).toBe(true);
+
+    script("slow").dispatchEvent(new Event("load"));
+    await flushChain();
+    expect(stillGated("after")).toBe(false);
+  });
+
+  test("stops an in-flight async script chain after reset()", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="marketing" id="s1" src="https://cdn.example/s1.js"></script>
+      <script type="text/plain" data-cmp-category="marketing" id="s2">window.__s2AfterReset = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    api.acceptAll();
+    await flushChain();
+    expect(stillGated("s1")).toBe(false);
+    expect(stillGated("s2")).toBe(true);
+
+    api.reset();
+    script("s1").dispatchEvent(new Event("load"));
+    await flushChain();
+
+    expect(stillGated("s2")).toBe(true);
+    expect(
+      (window as Window & { __s2AfterReset?: boolean }).__s2AfterReset,
+    ).toBeUndefined();
+  });
 });
 
 describe("CSP nonce propagation (BLK-2)", () => {
@@ -844,6 +1113,127 @@ describe("embed placeholders (BLK-3)", () => {
     expect(noticeText(placeholder)).toBe(fr["blocked.notice"]);
     expect(acceptButton(placeholder).textContent).toBe(fr["blocked.accept"]);
     expect(noticeText(placeholder)).not.toBe(en["blocked.notice"]);
+    expect(placeholder.getAttribute("role")).toBe("region");
+    expect(placeholder.getAttribute("aria-label")).toBe(fr["blocked.label"]);
+  });
+
+  test("exposes role=region and localized aria-label on placeholders (F-13)", async () => {
+    document.body.innerHTML = `
+      <iframe id="en-video" data-cmp-src="https://example.test/embed" data-cmp-category="analytics"></iframe>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    const placeholder = placeholderBefore("en-video");
+    expect(placeholder.getAttribute("role")).toBe("region");
+    expect(placeholder.getAttribute("aria-label")).toBe(en["blocked.label"]);
+
+    api.reset();
+    document.body.innerHTML = `
+      <iframe id="custom-video" data-cmp-src="https://example.test/embed" data-cmp-category="analytics"></iframe>
+    `;
+    const customApi = start(
+      baseConfig({
+        i18n: {
+          default: "en",
+          translations: {
+            en: { ...dictionary, "blocked.label": "Embedded preview" },
+          },
+        },
+      }),
+    );
+    await waitForReady(customApi);
+
+    expect(placeholderBefore("custom-video").getAttribute("aria-label")).toBe(
+      "Embedded preview",
+    );
+  });
+
+  test("labels placeholders in English when the default locale omits the built-in key", async () => {
+    // Dictionaries written before `blocked.label` existed must not surface the
+    // raw key to assistive technology after an upgrade.
+    document.body.innerHTML = `
+      <iframe id="video" data-cmp-src="https://example.test/embed" data-cmp-category="analytics"></iframe>
+    `;
+    const api = start(
+      baseConfig({
+        i18n: {
+          default: "de",
+          translations: {
+            de: {
+              ...dictionary,
+              "category.necessary.label": "Notwendig",
+              "category.necessary.description": "Immer aktiv",
+              "blocked.notice": "Dieser Inhalt ist blockiert.",
+              "blocked.accept": "Akzeptieren und laden",
+            },
+          },
+        },
+      }),
+    );
+    await waitForReady(api);
+
+    const placeholder = placeholderBefore("video");
+    expect(placeholder.getAttribute("aria-label")).toBe(en["blocked.label"]);
+    expect(noticeText(placeholder)).toBe("Dieser Inhalt ist blockiert.");
+  });
+
+  test("restores focus to revealed iframe natively without leaving tabindex (F-13)", async () => {
+    document.body.innerHTML = `
+      <iframe id="video" data-cmp-src="https://example.test/embed" data-cmp-category="analytics"></iframe>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    const button = acceptButton(placeholderBefore("video"));
+    button.focus();
+    button.click();
+
+    const iframe = byId("video");
+    expect(document.activeElement).toBe(iframe);
+    expect(iframe.hasAttribute("tabindex")).toBe(false);
+  });
+
+  test("restores focus to revealed generic div with temporary tabindex=-1 removed on blur (F-13)", async () => {
+    document.body.innerHTML = `
+      <div id="map" data-cmp-placeholder data-cmp-category="marketing">Map widget</div>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    const button = acceptButton(placeholderBefore("map"));
+    button.focus();
+    button.click();
+
+    const map = byId("map");
+    expect(document.activeElement).toBe(map);
+    expect(map.getAttribute("tabindex")).toBe("-1");
+
+    map.dispatchEvent(new FocusEvent("blur"));
+    expect(map.hasAttribute("tabindex")).toBe(false);
+  });
+
+  test("does not steal focus on acceptAll or focus sibling embeds in the same category (F-13)", async () => {
+    document.body.innerHTML = `
+      <button id="outside" type="button">Outside</button>
+      <iframe id="first" data-cmp-src="https://example.test/1" data-cmp-category="analytics"></iframe>
+      <iframe id="second" data-cmp-src="https://example.test/2" data-cmp-category="analytics"></iframe>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    const outside = byId("outside");
+    outside.focus();
+    api.acceptAll();
+    expect(document.activeElement).toBe(outside);
+
+    api.withdraw();
+    const firstButton = acceptButton(placeholderBefore("first"));
+    firstButton.focus();
+    firstButton.click();
+
+    expect(document.activeElement).toBe(byId("first"));
+    expect(document.activeElement).not.toBe(byId("second"));
   });
 
   test("fails closed for a gate naming an unknown category", async () => {
@@ -1225,13 +1615,351 @@ describe("dynamic injection safety net (BLK-4)", () => {
     document.body.appendChild(declared);
     await flushChain();
 
-    // The blocklist must not re-map a gate the author already categorized.
+    // The blocklist must not re-map a gate the author already categorized,
+    // and denying it must divert the reassigned src rather than setting it.
     expect(declared.getAttribute("data-cmp-category")).toBe("marketing");
+    expect(declared.hasAttribute("src")).toBe(false);
+    expect(declared.getAttribute("data-cmp-src")).toBe("/vendor.js");
 
     built.emit(decision({ necessary: true, analytics: true }));
     await flushChain();
 
     expect(stillGated("declared")).toBe(true);
+
+    built.emit(decision({ necessary: true, analytics: true, marketing: true }));
+    await flushChain();
+
+    expect(stillGated("declared")).toBe(false);
+    expect(script("declared").getAttribute("src")).toBe("/vendor.js");
+  });
+
+  test("fails closed on dynamic gate() with javascript: URL without stalling trailing gates (F-01)", async () => {
+    const built = harness({
+      blocking: {
+        blocklist: [{ pattern: "evil", category: "analytics" }],
+      },
+    });
+    controllerFor(built, vi.fn());
+    const injected = inject("javascript:evil", { id: "dyn-bad" });
+    const after = document.createElement("script");
+    after.id = "after";
+    after.type = "text/plain";
+    after.setAttribute("data-cmp-category", "analytics");
+    after.textContent = "window.afterRan = true;";
+    document.body.append(injected, after);
+    await flushChain();
+
+    built.emit(decision({ necessary: true, analytics: true }));
+    await flushChain();
+
+    expect(stillGated("dyn-bad")).toBe(true);
+    expect(stillGated("after")).toBe(false);
+  });
+
+  test("re-gates flipped type on reassigned src without overwriting data-cmp-type (F-07)", async () => {
+    netFor();
+    const moduleGate = document.createElement("script");
+    moduleGate.id = "mod";
+    moduleGate.type = "text/plain";
+    moduleGate.setAttribute("data-cmp-category", "marketing");
+    moduleGate.setAttribute("data-cmp-type", "module");
+    moduleGate.type = "text/javascript";
+    moduleGate.src = "/other.js";
+
+    expect(moduleGate.getAttribute("type")).toBe("text/plain");
+    expect(moduleGate.getAttribute("data-cmp-type")).toBe("module");
+    expect(moduleGate.hasAttribute("src")).toBe(false);
+    expect(moduleGate.getAttribute("data-cmp-src")).toBe("/other.js");
+
+    const plainDeclared = document.createElement("script");
+    plainDeclared.type = "text/javascript";
+    plainDeclared.setAttribute("data-cmp-category", "marketing");
+    plainDeclared.src = "/second.js";
+
+    expect(plainDeclared.getAttribute("type")).toBe("text/plain");
+    expect(plainDeclared.getAttribute("data-cmp-type")).toBe("text/javascript");
+    expect(plainDeclared.hasAttribute("src")).toBe(false);
+    expect(plainDeclared.getAttribute("data-cmp-src")).toBe("/second.js");
+  });
+
+  test("does not let empty data-cmp-category bypass blocklist matching (F-07)", () => {
+    netFor();
+    const sneaky = document.createElement("script");
+    sneaky.setAttribute("data-cmp-category", "   ");
+    sneaky.src = "/vendor.js";
+
+    expect(sneaky.hasAttribute("src")).toBe(false);
+    expect(sneaky.getAttribute("data-cmp-src")).toBe("/vendor.js");
+    expect(sneaky.getAttribute("data-cmp-category")).toBe("analytics");
+  });
+
+  test("ignores non-script receivers passed to patched HTMLScriptElement methods (F-07)", () => {
+    netFor();
+    const div = document.createElement("div");
+
+    HTMLScriptElement.prototype.setAttribute.call(div, "src", "/vendor.js");
+
+    expect(div.getAttribute("src")).toBe("/vendor.js");
+    expect(div.hasAttribute("data-cmp-category")).toBe(false);
+    expect(div.hasAttribute("data-cmp-src")).toBe(false);
+  });
+
+  test("throws TypeError for non-script receivers passed to patched src setter (F-07)", () => {
+    netFor();
+    const div = document.createElement("div");
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLScriptElement.prototype,
+      "src",
+    )?.set;
+
+    expect(setter).toBeTypeOf("function");
+    let caught: unknown;
+    try {
+      setter?.call(div, "/vendor.js");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      name: "TypeError",
+      message: expect.stringContaining("HTMLScriptElement"),
+    });
+    expect(div.hasAttribute("src")).toBe(false);
+    expect(div.hasAttribute("data-cmp-category")).toBe(false);
+    expect(div.hasAttribute("data-cmp-src")).toBe(false);
+  });
+
+  test("throws TypeError for Symbol script attribute names and src values (F-07)", () => {
+    netFor();
+    const byName = document.createElement("script");
+    expect(() => {
+      byName.setAttribute(Symbol("x") as unknown as string, "v");
+    }).toThrow(TypeError);
+    expect(byName.attributes.length).toBe(0);
+
+    const byAttr = document.createElement("script");
+    expect(() => {
+      byAttr.setAttribute("src", Symbol("x") as unknown as string);
+    }).toThrow(TypeError);
+    expect(byAttr.hasAttribute("src")).toBe(false);
+    expect(byAttr.hasAttribute("data-cmp-src")).toBe(false);
+    expect(byAttr.hasAttribute("data-cmp-category")).toBe(false);
+
+    const byProp = document.createElement("script");
+    expect(() => {
+      byProp.src = Symbol("x") as unknown as string;
+    }).toThrow(TypeError);
+    expect(byProp.hasAttribute("src")).toBe(false);
+    expect(byProp.hasAttribute("data-cmp-src")).toBe(false);
+    expect(byProp.hasAttribute("data-cmp-category")).toBe(false);
+  });
+
+  test("coerces stateful name and value once to prevent TOCTOU bypass (F-07)", () => {
+    netFor();
+    const byName = document.createElement("script");
+    let nameCalls = 0;
+    const trickyName = {
+      toString() {
+        nameCalls += 1;
+        return nameCalls === 1 ? "src" : "data-x";
+      },
+    };
+    byName.setAttribute(trickyName as unknown as string, "/vendor.js");
+    expect(nameCalls).toBe(1);
+    expect(byName.hasAttribute("src")).toBe(false);
+    expect(byName.getAttribute("data-cmp-src")).toBe("/vendor.js");
+
+    const byValue = document.createElement("script");
+    let valueCalls = 0;
+    const trickyValue = {
+      toString() {
+        valueCalls += 1;
+        return valueCalls === 1 ? "/safe.js" : "/vendor.js";
+      },
+    };
+    byValue.src = trickyValue as unknown as string;
+    expect(valueCalls).toBe(1);
+    expect(byValue.getAttribute("src")).toBe("/safe.js");
+    expect(byValue.hasAttribute("data-cmp-category")).toBe(false);
+  });
+
+  test("preserves TrustedScriptURL identity on pass-through (F-07)", () => {
+    const trustedUrl = { toString: () => "/safe.js" };
+    const grantedUrl = { toString: () => "/vendor.js" };
+    const isScriptURL = vi.fn(
+      (candidate: unknown) =>
+        candidate === trustedUrl || candidate === grantedUrl,
+    );
+    const previous = (globalThis as { trustedTypes?: unknown }).trustedTypes;
+    (globalThis as { trustedTypes?: unknown }).trustedTypes = { isScriptURL };
+
+    const nativeDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLScriptElement.prototype,
+      "src",
+    );
+    const receivedSet: unknown[] = [];
+    const receivedAttr: unknown[] = [];
+    const spySet = vi.spyOn(HTMLScriptElement.prototype, "src", "set");
+    const origSetAttribute = Element.prototype.setAttribute;
+    const spyAttr = vi
+      .spyOn(Element.prototype, "setAttribute")
+      .mockImplementation(function (
+        this: Element,
+        name: string,
+        value: string,
+      ) {
+        receivedAttr.push([name, value]);
+        return origSetAttribute.call(this, name, value);
+      });
+    spySet.mockImplementation(function (
+      this: HTMLScriptElement,
+      value: string,
+    ) {
+      receivedSet.push(value);
+      nativeDescriptor?.set?.call(this, value);
+    });
+
+    try {
+      const built = netFor();
+      const unmatched = document.createElement("script");
+      unmatched.src = trustedUrl as unknown as string;
+      expect(receivedSet[receivedSet.length - 1]).toBe(trustedUrl);
+
+      const unmatchedAttr = document.createElement("script");
+      unmatchedAttr.setAttribute("src", trustedUrl as unknown as string);
+      expect(receivedAttr[receivedAttr.length - 1]).toEqual([
+        "src",
+        trustedUrl,
+      ]);
+
+      built.emit(decision({ necessary: true, analytics: true }));
+      const granted = document.createElement("script");
+      granted.src = grantedUrl as unknown as string;
+      expect(receivedSet[receivedSet.length - 1]).toBe(grantedUrl);
+    } finally {
+      spySet.mockRestore();
+      spyAttr.mockRestore();
+      if (previous === undefined) {
+        delete (globalThis as { trustedTypes?: unknown }).trustedTypes;
+      } else {
+        (globalThis as { trustedTypes?: unknown }).trustedTypes = previous;
+      }
+    }
+  });
+
+  test("fast-paths MutationObserver for leaves, direct script gates, nested gates, and SVG scripts (F-17)", async () => {
+    const built = netFor();
+    const leaf = document.createElement("span");
+    const leafSpy = vi.spyOn(leaf, "querySelectorAll");
+    const leafMatches = vi.spyOn(leaf, "matches");
+    document.body.appendChild(leaf);
+    await flushChain();
+
+    expect(leafMatches).not.toHaveBeenCalled();
+    expect(leafSpy).not.toHaveBeenCalled();
+
+    const direct = inject("/vendor.js", { id: "direct" });
+    const directSpy = vi.spyOn(direct, "querySelectorAll");
+    document.body.appendChild(direct);
+    await flushChain();
+
+    expect(directSpy).not.toHaveBeenCalled();
+    expect(stillGated("direct")).toBe(true);
+
+    const fragment = document.createDocumentFragment();
+    const wrapper = document.createElement("div");
+    wrapper.appendChild(inject("/vendor.js", { id: "nested-frag" }));
+    fragment.appendChild(wrapper);
+    document.body.appendChild(fragment);
+    await flushChain();
+
+    expect(stillGated("nested-frag")).toBe(true);
+
+    const svgScript = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "script",
+    );
+    svgScript.setAttribute("type", "text/plain");
+    svgScript.setAttribute("data-cmp-category", "analytics");
+    document.body.appendChild(svgScript);
+    await flushChain();
+
+    expect(
+      document.querySelector("[data-libreconsent-placeholder]"),
+    ).toBeNull();
+    expect(svgScript.hasAttribute("hidden")).toBe(false);
+
+    built.emit(decision({ necessary: true, analytics: true }));
+    await flushChain();
+
+    expect(stillGated("direct")).toBe(false);
+    expect(stillGated("nested-frag")).toBe(true);
+    script("direct").dispatchEvent(new Event("load"));
+    await flushChain();
+    expect(stillGated("nested-frag")).toBe(false);
+  });
+
+  test("fails closed when a denied gated script src is reassigned to a non-http(s) URL", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="marketing" id="reassigned" src="https://ads.example/old.js"></script>
+      <script type="text/plain" data-cmp-category="marketing" id="after">window.afterReassignedRan = true;</script>
+    `;
+    const api = start(
+      baseConfig({
+        blocking: {
+          blocklist: [{ pattern: "vendor.js", category: "analytics" }],
+        },
+      }),
+    );
+    await waitForReady(api);
+
+    const gated = byId("reassigned") as HTMLScriptElement;
+    gated.src = "javascript:alert(1)";
+    expect(gated.getAttribute("data-cmp-src")).toBe("javascript:alert(1)");
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(stillGated("reassigned")).toBe(true);
+    expect(gated.getAttribute("src")).toBe("https://ads.example/old.js");
+    expect(stillGated("after")).toBe(false);
+    const allSrcs = Array.from(document.querySelectorAll("script"))
+      .filter((node) => node.getAttribute("type") !== "text/plain")
+      .map((node) => node.getAttribute("src"));
+    expect(allSrcs).not.toContain("https://ads.example/old.js");
+    expect(allSrcs).not.toContain("javascript:alert(1)");
+  });
+
+  test("tracks and replays dynamically appended standalone SVG script gates", async () => {
+    const api = start(
+      baseConfig({
+        blocking: {
+          blocklist: [{ pattern: "vendor.js", category: "analytics" }],
+        },
+      }),
+    );
+    await waitForReady(api);
+
+    const svgScript = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "script",
+    );
+    svgScript.id = "svg-gate";
+    svgScript.setAttribute("type", "text/plain");
+    svgScript.setAttribute("data-cmp-category", "marketing");
+    svgScript.textContent = "window.__svgRan = true;";
+    document.body.appendChild(svgScript);
+    await flushChain();
+
+    expect(
+      document.querySelector("[data-libreconsent-placeholder]"),
+    ).toBeNull();
+    expect(stillGated("svg-gate")).toBe(true);
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(stillGated("svg-gate")).toBe(false);
+    expect(byId("svg-gate").textContent).toBe("window.__svgRan = true;");
   });
 
   test("installs nothing when no pattern is configured", () => {

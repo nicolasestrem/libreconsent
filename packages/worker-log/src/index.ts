@@ -134,18 +134,41 @@ function validatePayload(value: unknown): ReceiptPayload | undefined {
   ) {
     return undefined;
   }
-  return value as unknown as ReceiptPayload;
+  return {
+    ...(value as unknown as ReceiptPayload),
+    consentId: value.consentId.toLowerCase(),
+  };
+}
+
+function parseContentLength(header: string | null): number | undefined {
+  if (header === null) {
+    return undefined;
+  }
+  let normalized: string | undefined;
+  for (const rawPart of header.split(",")) {
+    // RFC 9110 § 5.6.3 OWS (SP / HTAB) only; JS trim() also strips \v/\f/\u00a0.
+    const trimmed = rawPart.replace(/^[ \t]+|[ \t]+$/g, "");
+    if (!/^\d+$/.test(trimmed)) {
+      throw new SyntaxError("Content-Length header is invalid.");
+    }
+    // Strip leading zeros as a string so duplicate checks stay exact past MAX_SAFE_INTEGER.
+    const canonical = trimmed.replace(/^0+(?=\d)/, "");
+    if (normalized !== undefined && normalized !== canonical) {
+      throw new SyntaxError("Content-Length header is invalid.");
+    }
+    normalized = canonical;
+  }
+  const value = Number(normalized);
+  if (!Number.isSafeInteger(value) || value > MAX_BODY_BYTES) {
+    throw new RangeError("Request body exceeds 16 KiB.");
+  }
+  return value;
 }
 
 async function readJsonBody(request: Request): Promise<unknown> {
-  const contentLength = request.headers.get("content-length");
-  if (
-    contentLength &&
-    (/^\d+$/.test(contentLength) === false ||
-      Number(contentLength) > MAX_BODY_BYTES)
-  ) {
-    throw new RangeError("Request body exceeds 16 KiB.");
-  }
+  const expectedLength = parseContentLength(
+    request.headers.get("content-length"),
+  );
   if (!request.body) {
     throw new SyntaxError("Missing request body.");
   }
@@ -165,6 +188,9 @@ async function readJsonBody(request: Request): Promise<unknown> {
     }
     chunks.push(value);
   }
+  if (expectedLength !== undefined && length !== expectedLength) {
+    throw new SyntaxError("Content-Length does not match request body length.");
+  }
 
   const body = new Uint8Array(length);
   let offset = 0;
@@ -172,7 +198,7 @@ async function readJsonBody(request: Request): Promise<unknown> {
     body.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return JSON.parse(new TextDecoder().decode(body));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
 }
 
 async function handlePost(request: Request, env: Env): Promise<Response> {
@@ -193,13 +219,18 @@ async function handlePost(request: Request, env: Env): Promise<Response> {
   try {
     value = await readJsonBody(request);
   } catch (error) {
-    return errorResponse(
-      error instanceof RangeError ? 413 : 400,
-      error instanceof RangeError
-        ? "Request body exceeds 16 KiB."
-        : "Request body must contain valid JSON.",
-      origin,
-    );
+    if (error instanceof RangeError) {
+      return errorResponse(413, "Request body exceeds 16 KiB.", origin);
+    }
+    if (error instanceof TypeError) {
+      return errorResponse(400, "Request body must be valid UTF-8.", origin);
+    }
+    const message =
+      error instanceof SyntaxError &&
+      error.message.startsWith("Content-Length ")
+        ? error.message
+        : "Request body must contain valid JSON.";
+    return errorResponse(400, message, origin);
   }
   const receipt = validatePayload(value);
   if (!receipt) {
@@ -290,14 +321,21 @@ async function isAuthorized(request: Request, env: Env): Promise<boolean> {
 async function handleGet(
   request: Request,
   env: Env,
-  consentId: string,
+  rawConsentId: string,
 ): Promise<Response> {
   if (!(await isAuthorized(request, env))) {
     return errorResponse(401, "Unauthorized.");
   }
+  let consentId: string;
+  try {
+    consentId = decodeURIComponent(rawConsentId);
+  } catch {
+    return errorResponse(400, "Consent ID must be a UUIDv4.");
+  }
   if (!UUID_V4.test(consentId)) {
     return errorResponse(400, "Consent ID must be a UUIDv4.");
   }
+  consentId = consentId.toLowerCase();
   const result = await env.DB.prepare(
     `SELECT consent_id, host, revision, categories, ts, action, received_at
        FROM consent_receipts
@@ -357,7 +395,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
     const match = /^\/receipts\/([^/]+)$/.exec(url.pathname);
     if (request.method === "GET" && match?.[1]) {
-      return await handleGet(request, env, decodeURIComponent(match[1]));
+      return await handleGet(request, env, match[1]);
     }
     return errorResponse(404, "Not found.");
   } catch {

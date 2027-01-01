@@ -8,8 +8,8 @@ consequences beyond the usual, so reports are welcome and taken seriously.
 
 | Version | Supported |
 |---|---|
-| 1.0.x | Yes |
-| < 1.0.0 | No |
+| 1.1.x | Yes |
+| < 1.1.0 | No |
 
 Fixes land on the latest 1.x line. There is no backport policy for older
 lines yet; if that changes, this table changes with it.
@@ -127,9 +127,11 @@ maintainer response and still contains no vulnerability details.
 CI enforces the mechanical half of the security posture on every run: the
 source scan in `scripts/guardrails.test.mjs` rejects `eval`, `new Function`,
 HTML-sink assignment, `document.write`, unexpected network APIs, any
-`__tcfapi` assignment, and any third-party runtime dependency in a shipped
-package. Browser fixtures assert pre-decision network silence and a strict CSP
-with no `'unsafe-inline'`.
+`__tcfapi` provider/emission construct, and any third-party runtime dependency
+in a shipped package. Both `data-cmp-src` and declarative script `src` pass
+through `restorableSource()` (`http:`/`https:` only), and core remains
+deliberately policy-free under Trusted Types (`KG-15`). Browser fixtures assert
+pre-decision network silence and a strict CSP with no `'unsafe-inline'`.
 
 [specs/SECURITY_CHECKLIST.md](specs/SECURITY_CHECKLIST.md) is the maintainer's
 internal audit checklist, run when a shipped package changes materially. It is

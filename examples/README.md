@@ -71,9 +71,13 @@ from the `/dist/…` routes, so it runs under `pnpm examples:serve` only.
 [`theme-studio`](theme-studio/index.html) is a sixth, interactive page: a
 visual customizer for the banner. Pick a preset, drag the color and shape
 controls, or roll the dice, and the live banner remounts to match. A contrast
-checker flags sub-4.5:1 pairs, and the result exports as CSS custom
-properties, a `mount()` snippet, or a shareable URL. Like the demo it loads
-`/dist/…` artifacts, so it runs under `pnpm examples:serve` only.
+checker flags sub-4.5:1 pairs (including muted text over both background and
+surface), and the result exports as CSS custom properties, a `mount()` snippet,
+or a shareable URL. The floating settings button defaults to `bottom-end` so it
+remains unoccluded beside the desktop control panel (left-edge `box` and
+`bar-bottom` previews still overlap the panel). It is exercised by
+`tests/theme-studio.e2e.spec.ts` and `tests/fixtures.a11y.spec.ts`. Like the
+demo it loads `/dist/…` artifacts, so it runs under `pnpm examples:serve` only.
 
 ## Shared browser artifacts
 
@@ -95,7 +99,7 @@ Internal. Used by the Playwright end-to-end and accessibility suites under
 | `basic-site` | The pre-consent network-silence gate against real vendored `gtag.js`, the UI end-to-end and axe-core passes, and the layout-shift assertions. |
 | `blocking-site` | Declarative gate ordering: inline and `src` scripts, `async`, an iframe `data-cmp-src` embed, and a `data-cmp-placeholder` element. Records execution order in a global. |
 | `bridge-site` | Bridge discovery scenarios. Installs a scripted fake `__tcfapi` whose behavior is selected by a `?scenario=` query parameter, and counts provider assignments. |
-| `csp-site` | Nonce propagation under a `script-src 'self' 'nonce-…'` policy, collecting `securitypolicyviolation` events. |
+| `csp-site` | Nonce propagation, mounted UI, and iframe/placeholder `style.cssText` under a `script-src 'self' 'nonce-…'; style-src 'self'` policy, collecting `securitypolicyviolation` events. |
 | `dynamic-site` | The best-effort blocklist net. Injects a matching and a non-matching script at runtime the way a tag manager would. |
 | `gtm-site` | Consent Mode regional defaults ahead of a `dataLayer` consent-initialization push. |
 | `us-only-site` | The US opt-out path with the resolved region pinned to `US-CA` so no network request is needed. |

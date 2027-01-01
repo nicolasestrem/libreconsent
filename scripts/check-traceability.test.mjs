@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+// SPDX-License-Identifier: MIT
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -229,6 +236,113 @@ describe("phase-aware traceability", () => {
     expect(result.errors).toContain(
       "Line 6: traceability table separator is missing or malformed.",
     );
+  });
+
+  test("verifies cited test titles, .each templates, template literals, describe titles, and <br> separators", () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), "libreconsent-titles-"));
+    try {
+      const testDir = path.join(sandbox, "packages/core/src");
+      mkdirSync(testDir, { recursive: true });
+      writeFileSync(path.join(sandbox, "package.json"), "{}");
+      const schemePlaceholder = "$" + "{scheme}";
+      writeFileSync(
+        path.join(testDir, "sample.test.ts"),
+        [
+          'describe("suite name", () => {',
+          '  test("literal title", () => {});',
+          "  test.each([",
+          "    { name: 'a (1)' },",
+          "    { name: 'b (2)' },",
+          '  ])("each title for $name", () => {});',
+          `  test(\`accessible in ${schemePlaceholder} theme\`, () => {});`,
+          '  // test("commented out title", () => {});',
+          "});",
+        ].join("\n"),
+      );
+
+      const makeDoc = (verification) =>
+        [
+          "# Fixture",
+          "",
+          "Latest completed phase: 0",
+          "",
+          "| Requirement ID | Implementation file(s) | Test file(s) | Status |",
+          "|---|---|---|---|",
+          ...["TOOL-1", "TOOL-2", "TOOL-3", "TOOL-4", "TOOL-5"].map((id) =>
+            id === "TOOL-1"
+              ? `| ${id} | \`package.json\` | ${verification} | Passing |`
+              : `| ${id} | \`package.json\` | \`packages/core/src/sample.test.ts\` | Passing |`,
+          ),
+          "",
+        ].join("\n");
+
+      expect(
+        validateTraceability(
+          makeDoc(
+            `\`packages/core/src/sample.test.ts\` — \`suite name\`<br>\`literal title\`<br>\`each title for $name\` (\`a (1)\`), including prose<br>\`accessible in ${schemePlaceholder} theme\``,
+          ),
+          sandbox,
+        ).errors,
+      ).toEqual([]);
+
+      expect(
+        validateTraceability(
+          makeDoc(
+            "`packages/core/src/sample.test.ts` — `missing title`<br>`commented out title`",
+          ),
+          sandbox,
+        ).errors,
+      ).toEqual([
+        'Line 7: packages/core/src/sample.test.ts does not declare test "missing title".',
+        'Line 7: packages/core/src/sample.test.ts does not declare test "commented out title".',
+      ]);
+
+      expect(
+        validateTraceability(
+          makeDoc(
+            "`packages/core/src/sample.test.ts` — `literal title`<br>`packages/core/src/sample.test.ts`",
+          ),
+          sandbox,
+        ).errors,
+      ).toEqual([
+        'Line 7: separate test files with "; " instead of "<br>" (packages/core/src/sample.test.ts).',
+      ]);
+    } finally {
+      rmSync(sandbox, { force: true, recursive: true });
+    }
+  });
+
+  test("strips inline YAML comments and resets pendingStep across nameless steps", () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), "libreconsent-ci-yaml-"));
+    try {
+      mkdirSync(path.join(sandbox, ".github", "workflows"), {
+        recursive: true,
+      });
+      writeFileSync(
+        path.join(sandbox, "package.json"),
+        JSON.stringify({ scripts: { check: "pnpm lint" } }),
+      );
+      writeFileSync(
+        path.join(sandbox, ".github", "workflows", "ci.yml"),
+        [
+          "jobs:",
+          "  all:",
+          '    name: "All #1" # job comment',
+          "    steps:",
+          '      - name: "Lint #1" # step comment',
+          '        run: "pnpm lint" # run comment',
+          "      - name: Setup",
+          "        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "      - run: pnpm lint",
+        ].join("\n"),
+      );
+
+      expect(ciWorkflowCheckNames(sandbox)).toEqual(
+        new Set(["All #1", "Lint #1"]),
+      );
+    } finally {
+      rmSync(sandbox, { force: true, recursive: true });
+    }
   });
 
   test("validates the repository traceability document", () => {

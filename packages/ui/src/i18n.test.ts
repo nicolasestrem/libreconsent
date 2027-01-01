@@ -180,11 +180,102 @@ describe("dictionary building (UI-8)", () => {
     expect(dictionary["ui.cookies.name"]).toBe(uiEn["ui.cookies.name"]);
     expect(dictionary["category.analytics.label"]).toBe("Analyse");
   });
+
+  test("falls back to the configured default locale UI dictionary before English", () => {
+    const frDefault = normalizedConfig({
+      default: "fr",
+      translations: {
+        fr: labels,
+        es: { "category.analytics.label": "Analítica" },
+        "es-MX": { "category.analytics.label": "Analítica MX" },
+      },
+    });
+
+    const esDict = buildDictionary(frDefault, "es");
+    const esMxDict = buildDictionary(frDefault, "es-MX");
+
+    expect(esDict["ui.title"]).toBe(uiFr["ui.title"]);
+    expect(esDict["ui.optOut.gpcHonored"]).toBe(uiFr["ui.optOut.gpcHonored"]);
+    expect(esDict["ui.settings.gpcHonored"]).toBe(
+      uiFr["ui.settings.gpcHonored"],
+    );
+    expect(esDict["category.analytics.label"]).toBe("Analítica");
+    expect(esMxDict["ui.title"]).toBe(uiFr["ui.title"]);
+    expect(esMxDict["category.analytics.label"]).toBe("Analítica MX");
+  });
+
+  test("matches the base language of a regional default locale for UI fallback", () => {
+    const config = normalizedConfig({
+      default: "fr-CA",
+      translations: {
+        "fr-CA": {
+          ...labels,
+          "category.necessary.label": "Nécessaires",
+          "category.necessary.description": "Cookies nécessaires",
+        },
+        es: { "category.analytics.label": "Analítica" },
+      },
+    });
+
+    expect(buildDictionary(config, "es")["ui.title"]).toBe(uiFr["ui.title"]);
+  });
+
+  test("falls back to English UI strings when neither locale nor default has a reference dictionary", () => {
+    const config = normalizedConfig({
+      default: "de",
+      translations: {
+        de: {
+          ...labels,
+          "category.necessary.label": "Notwendig",
+          "category.necessary.description": "Notwendige Cookies",
+          "ui.title": "Datenschutz",
+        },
+        es: { "category.analytics.label": "Analítica" },
+      },
+    });
+
+    const dictionary = buildDictionary(config, "es");
+
+    expect(dictionary["ui.title"]).toBe("Datenschutz");
+    expect(dictionary["ui.cookies.name"]).toBe(uiEn["ui.cookies.name"]);
+  });
+
+  test("prefers the visitor locale UI reference dictionary over the default locale", () => {
+    const config = normalizedConfig({
+      default: "fr",
+      translations: { fr: labels },
+    });
+
+    expect(buildDictionary(config, "en")["ui.title"]).toBe(uiEn["ui.title"]);
+  });
+
+  test("ignores prototype-chain locale names when building dictionaries", () => {
+    const config = normalizedConfig({
+      default: "fr",
+      translations: { fr: labels },
+    });
+
+    for (const locale of ["toString", "constructor", "__proto__"]) {
+      const dictionary = buildDictionary(config, locale);
+      expect(dictionary["ui.title"]).toBe(uiFr["ui.title"]);
+      expect(typeof dictionary.toString).not.toBe("string");
+    }
+  });
+
+  test("keeps uiEn and uiFr dictionaries in exact key parity", () => {
+    expect(Object.keys(uiEn).sort()).toEqual(Object.keys(uiFr).sort());
+  });
 });
 
 describe("translation lookup (UI-8)", () => {
   test("returns the key itself when the dictionary has no entry", () => {
     expect(translate({ "ui.title": "Title" }, "ui.missing")).toBe("ui.missing");
     expect(translate({ "ui.title": "Title" }, "ui.title")).toBe("Title");
+  });
+
+  test("ignores inherited prototype keys during translation lookup", () => {
+    expect(translate({}, "toString")).toBe("toString");
+    expect(translate({}, "constructor")).toBe("constructor");
+    expect(translate({}, "__proto__")).toBe("__proto__");
   });
 });

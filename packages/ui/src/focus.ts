@@ -22,10 +22,24 @@ export function activeElement(): Element | null {
   return current;
 }
 
-/** Tabbable elements inside `container`, skipping hidden subtrees. */
+function isHiddenOrInert(element: Element): boolean {
+  let node: Element | null = element;
+  while (node) {
+    if (node.closest("[hidden],[inert]")) {
+      return true;
+    }
+    const root = node.getRootNode();
+    node = root instanceof ShadowRoot ? root.host : null;
+  }
+  return false;
+}
+
+/** Tabbable elements inside `container`, skipping hidden and inert subtrees. */
 export function focusable(container: ParentNode): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (element) => element.closest("[hidden]") === null,
+    (element) =>
+      !(element instanceof HTMLInputElement && element.type === "hidden") &&
+      !isHiddenOrInert(element),
   );
 }
 
@@ -34,20 +48,21 @@ export function focusable(container: ParentNode): HTMLElement[] {
  *
  * The listener is bound to the container rather than the document so a second
  * trap (preferences opened over a modal-layout banner) cannot fight the first.
- * Returns a release function that also restores focus to `restoreTo`.
+ * Returns a release function that restores focus to `restoreTo` unless called
+ * with `false` during teardown.
  */
 export function trapFocus(
   container: HTMLElement,
   onEscape: () => void,
   restoreTo: Element | null,
-): () => void {
+): (restoreFocus?: boolean) => void {
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape") {
       event.preventDefault();
       onEscape();
       return;
     }
-    if (event.key !== "Tab") {
+    if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
     const targets = focusable(container);
@@ -58,19 +73,26 @@ export function trapFocus(
       return;
     }
     const current = activeElement();
-    if (event.shiftKey && current === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && current === last) {
+    const outside = !(current instanceof Node) || !container.contains(current);
+    if (event.shiftKey) {
+      if (current === first || current === container || outside) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (current === last || current === container || outside) {
       event.preventDefault();
       first.focus();
     }
   };
 
   container.addEventListener("keydown", onKeyDown);
-  return () => {
+  return (restoreFocus = true) => {
     container.removeEventListener("keydown", onKeyDown);
-    if (restoreTo instanceof HTMLElement && restoreTo.isConnected) {
+    if (
+      restoreFocus &&
+      restoreTo instanceof HTMLElement &&
+      restoreTo.isConnected
+    ) {
       restoreTo.focus();
     }
   };

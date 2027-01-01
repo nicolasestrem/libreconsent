@@ -88,7 +88,7 @@
         script.setAttribute("type", "text/javascript");
         document.body.appendChild(script);
       };
-      // A URL object rather than a string, as Trusted Types requires.
+      // A URL object rather than a string, testing non-string coercion alongside TrustedScriptURL pass-through.
       window.__injectUrlObject = () => {
         var script = document.createElement("script");
         script.src = new URL("/dynamic-site/vendor.js", location.origin);

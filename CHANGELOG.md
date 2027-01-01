@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- `@libreconsent/core`: `init()` now throws `INVALID_CONFIG` for three
+  configurations it used to accept. `consentMode.defaults` must not carry keys
+  other than `deniedRegions`; `consentMode.defaults.deniedRegions` must not be
+  empty (use `"denied-everywhere"` or omit `defaults`); and `storage.domain` must
+  be a hostname, optionally with a leading dot, so a trailing dot or an
+  underscore is refused.
+- `@libreconsent/bridge`: `initBridge()` now throws `TypeError` for an explicit
+  `timeoutMs: null` (omit it for the `3000` default) and for a `timeoutMs` above
+  `2147483647`.
+- `@libreconsent/worker-log`: consent IDs are stored and queried in lowercase.
+  After deploying the new Worker, apply migration `0002_lowercase_consent_id.sql`;
+  until then, receipts an earlier release stored with uppercase hex digits are not
+  found by `GET /receipts/:consentId`. The core client only sends lowercase IDs.
+
 ### Added
 
 - `examples/theme-studio`, an interactive customizer for the consent banner
@@ -16,6 +32,57 @@ All notable changes to this project are documented in this file.
   CSS/JS export, and a shareable URL hash. It changes no `packages/*` code,
   makes no external request, and stores its preview decisions under
   `libreconsent-studio` so it never collides with the other example pages.
+- `blocked.label` i18n key in `@libreconsent/core` (`en`: `"Blocked content"`,
+  `fr`: `"Contenu bloqué"`), used as `aria-label` on `role="region"` placeholder
+  containers (F-13). A default locale that omits a built-in core key falls back
+  to the shipped English text instead of showing the raw key, so dictionaries
+  written before this key existed keep working.
+- `packages/worker-log/migrations/0002_lowercase_consent_id.sql`, which
+  lowercases consent IDs stored by earlier releases.
+- Additive root TypeScript type exports: `BlocklistEntry` from
+  `@libreconsent/core` and `FabPosition` from `@libreconsent/ui` (F-15).
+- CA `11 CCR § 7025(c)(6)` GPC-honored confirmation in `@libreconsent/ui`:
+  `ui.optOut.gpcHonored` (`<p class="lc-status" role="status">` in the opt-out
+  dialog) and `ui.settings.gpcHonored` + `[data-lc-gpc="honored"]` on `.lc-fab`
+  when `state.gpcApplied === true`, with exact `uiEn`/`uiFr` key parity (G-5).
+- `"sideEffects"` package metadata across all four packages for clean
+  tree-shaking (F-31).
+- `// SPDX-License-Identifier: MIT` headers on 19 modified existing files
+  (9 `scripts/`, 9 `tests/`, `examples/theme-studio/studio.js`) plus 2 new
+  files (`scripts/quickstart-assets.test.mjs`, `tests/ui-hardening.e2e.spec.ts`).
+- Strict-CSP iframe/placeholder elements in `examples/csp-site` (reusing
+  `/blocking-site/embed.html` under the unchanged `style-src 'self'` policy)
+  and M6 E2E/a11y coverage: `tests/ui-hardening.e2e.spec.ts`,
+  `tests/blocking.e2e.spec.ts` CSP placeholder focus restoration,
+  `tests/ui.e2e.spec.ts` F-12 checkbox/label/table-name checks,
+  `tests/us-privacy.e2e.spec.ts` and `tests/ui.a11y.spec.ts` GPC-honored UI
+  (light/dark), and `theme-studio` in `tests/fixtures.a11y.spec.ts`.
+
+### Changed
+
+- Migrated `packages/worker-log` tests from deprecated
+  `@cloudflare/vitest-pool-workers` to `@cloudflare/vitest-plugin@1.13.2`,
+  `wrangler@4.177.0`, and `@cloudflare/workers-types@5.20261217.1` (stable
+  `miniflare@5.20261217.1`; removed stale `minimumReleaseAgeExclude`),
+  superseding the earlier `#30` hold (`vitest` pinned back to `4.1.12` while
+  waiting on stable `miniflare` 5).
+- Upgraded dev toolchain: `vitest@5.1.2`, `jsdom@31.3.0`,
+  `@biomejs/biome@2.6.12` (with Biome 2.6 default Markdown formatting/linting
+  disabled), `@axe-core/playwright@4.14.1`, `@playwright/test@1.65.2`,
+  `size-limit@13.1.1` / `@size-limit/file@13.1.1`, and `@types/node@24.19.5`.
+- Upgraded five SHA-pinned GitHub Actions to `node24` commits
+  (`checkout@v7.0.1`, `pnpm/action-setup@v6.1.1`, `setup-node@v7.2.0` reading
+  `.nvmrc`, `upload-artifact@v7.0.2`, `claude-code-action@v1.0.298`), added job
+  `timeout-minutes` and `claude.yml` `concurrency`, added
+  `.github/dependabot.yml`, and updated `.github/ISSUE_TEMPLATE/bug_report.yml`
+  placeholder `1.0.0` → `1.1.1`.
+- Refreshed specs, decision log (`D-058` → `superseded (by D-066)`, added
+  `D-068`–`D-070`), traceability matrix (6 drifted titles fixed, `CM-1` `<br>`
+  separator fixed, M2–M4 and security regression tests mapped), checklists
+  (`A11Y_CHECKLIST.md`, `SECURITY_CHECKLIST.md` with dated `2026-12-31`
+  automated baseline notes while leaving all manual checkboxes unchecked),
+  `07_KNOWN_GAPS.md` (`KG-15` Trusted Types, `KG-16` EU Digital Omnibus,
+  `KG-17` backlog), `README.md`, `SECURITY.md`, and all four package READMEs.
 
 ### Fixed
 
@@ -26,68 +93,165 @@ All notable changes to this project are documented in this file.
   in `data-cmp-src` was already refused. The copied `src` is resolved against
   the document base and dropped unless it is http(s); relative and
   protocol-relative sources still restore exactly as written.
-- `packages/worker-log`'s suite runs again. `@cloudflare/vitest-pool-workers`
-  declares `vitest: ^4.1.0`, and the 5.0.0 bump in #28 pushed the Cloudflare
-  pool outside that range: workerd threw `jsg.SyntaxError: Unexpected
-  identifier 'file'` while starting the pool worker, the suite reported
-  "no tests", and the CI gate died on the unit-test step before build, size,
-  E2E and accessibility ever ran — so nothing downstream was verified for
-  five weeks. `vitest` is pinned back to `4.1.12`, the last 4.x, which is the
-  combination the pool package actually supports.
-- The successor package, `@cloudflare/vitest-plugin`, does accept
-  `vitest: ^5.0.0`, but every published 1.x release depends on a pre-release
-  `miniflare` 5 (`-alpha`/`-beta`) and its matching `wrangler`. Moving the
-  test harness onto a beta of the very runtime it is meant to hold to
-  account — and punching nine versions through the `minimumReleaseAge`
-  policy to install them — is not a trade this repository should make for a
-  test runner. The migration waits until `miniflare` 5 reaches a stable
-  release.
+- **Core (`@libreconsent/core`, M2):**
+  - F-01: derived `inline` from `!script.hasAttribute("src")` so rejected
+    non-http(s) dynamic `gate()` URLs fail closed without stalling `this.chain`.
+  - Closed the remaining ways one gate could block every later gate on the page:
+    a gate inside a detached container (which could also run after a withdrawal
+    once the container was re-attached), and replacements that never fire `load`
+    or `error` (`nomodule`, an unrecognized `data-cmp-type`, an empty inline
+    module, an inline module refused by CSP).
+  - A gate that throws while being re-created no longer drops the rest of its
+    round, and stays eligible for the next decision.
+  - F-05: validated `storage.domain` against RFC 1035/1123 hostnames.
+  - F-07: diverted reassigned `src` on already-gated denied scripts, guarded
+    non-script receivers, enforced single-evaluation WebIDL coercion (`TypeError`
+    on `Symbol`), and preserved `TrustedScriptURL` identity on pass-through.
+  - F-08 & F-19: restricted `reconcileStored()` to `reason === "restored"`
+    (preserving `D-043` US seeding for lapsed records) and expired stored
+    decisions with `updatedAt` > 24 h in the future.
+  - F-13: added `role="region"` + localized `blocked.label` on placeholders and
+    restored focus only when focus was inside the replaced placeholder.
+  - F-17: fast-pathed `MutationObserver` for leaves, direct scripts, nested
+    gates, and SVG scripts.
+  - F-18 (`M2-CH-01/05/06`): tightened `consentMode.defaults` validation
+    (`hasOwn`, no extra/symbol/inherited keys, non-empty unique
+    `deniedRegions`, single-read getter/length hardening in head bootstrap).
+  - F-20 & F-24: guarded locale/category lookups with `Object.hasOwn` and
+    replaced `localeCompare` with deterministic UTF-16 code-unit ordering.
+  - F-31: split `head-snippet` `tsup` config (removed `clean` race and unused
+    `globalName`).
+- **UI (`@libreconsent/ui`, M3):**
+  - F-03: trapped `Shift+Tab` and `Tab` from initial container focus on a
+    `modal` banner.
+  - F-04: scoped `[hidden]` rule to `.lc-root [hidden]` for light-DOM mode.
+  - F-09: enabled build-time CSS minification in `tsup.config.ts` and removed
+    dead `.lc-toggle`.
+  - F-10: declared `color-scheme` (`light dark`, `light`, `dark`) on `.lc-root`.
+  - F-11: improved mobile/short-viewport/safe-area layout (`margin: auto`
+    Safari-safe centering, `box`/`modal` column flex, overflow wrapping,
+    collision-free `encodeURIComponent` DOM IDs).
+  - F-12: added native `<label for>` associations, cookie-table
+    `aria-labelledby`, and ≥ 24×24 px `.lc-check` hit targets.
+  - F-20 & F-21: guarded dictionary lookups with `Object.hasOwn` (plus
+    `modal.ts` `__proto__` own-property fix when saving) and fell back to the
+    configured default locale UI dictionary before `uiEn`.
+  - F-22: rejected array arguments in `normalizeOptions([])`.
+  - F-23: set `.lc-fab` resting opacity to `1`, hid its decorative icon from
+    assistive technology, and polished typography/overflow rules.
+  - F-30: excluded `input[type="hidden"]` and `[inert]` across shadow
+    boundaries from `focusable()` and skipped focus restore on `dispose()`.
+- **Bridge & Worker-Log (M4):**
+  - Bridge F-16: capped `timeoutMs` at `2147483647` (32-bit signed timer max)
+    and rejected explicit `null` synchronously.
+  - Bridge F-24: compared `purposeMapping` keys and state fingerprints in
+    deterministic UTF-16 code-unit order without `localeCompare`.
+  - Bridge: purpose grants are read from own properties only, so a polluted
+    `Object.prototype` cannot turn a purpose the CMP omitted into a grant.
+  - Worker-Log F-06: checked bearer auth (`401`) strictly before decoding
+    malformed percent-encoding (`400`) on `GET /receipts/:consentId`.
+  - Worker-Log F-25: switched to fatal UTF-8 decoding and RFC 9110
+    `Content-Length` validation (`400`/`413`), bumped `compatibility_date` to
+    `"2026-12-17"`, and dropped redundant `nodejs_compat`.
+  - Fixed UTC minute-boundary flakiness in the `worker-log` rate-limit test.
+- **Scripts & examples (M5):**
+  - F-02: added shared `parseTrailingJson` (reverse column-0 scan) and
+    dual-shape `parseNpmPackResult` in `scripts/release-config.mjs` supporting
+    both npm ≤ 11 single-element arrays and npm ≥ 12 single-entry object maps,
+    reused across `release-check.mjs`, `release-prepare.mjs`,
+    `release-dry-run.mjs`, and `registry-consumer-gate.mjs`.
+  - F-26: expanded G-1 guardrail regexes in `scripts/guardrails.test.mjs` with
+    synthetic positive/negative tests and bumped `vite` pin in
+    `scripts/registry-consumer-gate.mjs` from `"7.0.0"` to `"8.4.6"` (matching
+    `pnpm-workspace.yaml`; live registry run pending release). Also recorded
+    `@libreconsent/bridge` in `registry-consumer-evidence.json`
+    `packageVersions`.
+  - F-27: replaced `access`/`stat`/`createReadStream` and
+    `existsSync`/`statSync`/`createReadStream` TOCTOU paths with single
+    `open`/`fstat`/`readFile` handles, replaced `relative(...).startsWith("..")`
+    with exact `isInside` boundary checks, and used replacer callbacks in
+    `serve-examples.mjs` and `quickstart-assets.mjs` so `$` sequences are
+    preserved verbatim.
+  - Hardened `scripts/check-workflows.mjs` YAML parsing (quote-aware inline
+    comments, quoted keys/values, block scalars, `with:` before `uses:`) and
+    `scripts/check-traceability.mjs` (`stripInlineYamlComment`, `pendingStep`
+    reset, and balanced-paren test-title verification against
+    `specs/TRACEABILITY.md`).
+  - F-29: replaced `JSON.parse(JSON.stringify(...))` with `structuredClone(...)`
+    in `examples/bridge-site/index.html` at lines 267 and 350 only (keeping
+    `snapshotValue` at line 154 untouched).
+- **Tier-5 adversarial hardening (M6):**
+  - `packages/worker-log`: normalized UUIDv4 `consentId` values to lowercase in
+    `validatePayload()` and `handleGet()` so rate-limit keys and D1 audit
+    queries cannot split or bypass on hex case (see the upgrade notes for
+    existing deployments).
+  - `packages/core/src/blocking.ts`: made `data-cmp-src` authoritative when
+    copying attributes in `recreate()` (closing stale-`src` execution on denied
+    reassigned non-http(s) URLs), matched `localName === "script"` in `kindOf()`
+    and the `MutationObserver` fast path so dynamically appended standalone SVG
+    `<script>` gates are tracked and replayed, and added a `disposed` guard so
+    in-flight async chains stop after `dispose()` / `reset()`.
+  - `packages/ui/src/modal.ts`: added `role="region"`, `aria-labelledby`, and
+    `tabindex="0"` on `.lc-cookies` so expanded 5-column cookie tables are
+    keyboard-scrollable at `320×568` (`0` `axe-core` serious violations).
+  - `scripts/check-workflows.mjs`: decoded standard YAML double-quoted escapes
+    (`\xXX`, `\uXXXX`, `\UXXXXXXXX`, `\/`, `\"`, `\\`), rejected unsupported
+    escapes or literal backslashes in `uses:` values, and rejected flow-style
+    steps with a quoted `uses` key.
+  - `examples/theme-studio`: wrapped export `.code-block` regions to eliminate
+    `axe-core` `scrollable-region-focusable`; darkened light `--studio-pass`
+    (`#1a7f37` → `#116329`, `5.74:1`) and light `--studio-fail` (`#cf222e` →
+    `#b62324`, `4.94:1`), lightened dark `--studio-fail` (`#f85149` → `#ff7b72`,
+    `5.47:1`), and left dark `--studio-pass` (`#3fb950`, `5.40:1`) unchanged so
+    `.contrast-chip` meets WCAG 2.1 AA over 16% `color-mix`; reordered `select`
+    and `.btn-stack` rules in `studio.css` to clear Biome 2.6
+    `noDescendingSpecificity` warnings; darkened `sunset` (`#7d5e66`) and
+    `bubblegum` (`#805263`) `muted` tokens with a new `muted-surface` contrast
+    badge; defaulted `fabPos` to `bottom-end` so `.lc-fab` is unoccluded beside
+    the desktop panel; and fixed `copy()` double-click label/timer handling plus
+    `resetAll()` hash clearing.
+  - Docs & release procedure: removed extra `-- ` flags in `RELEASING.md` for
+    `pnpm@11.15.1` and added root `package.json` to the version-bump list;
+    corrected stale line references, SPDX counts, and prose in
+    `specs/SECURITY_CHECKLIST.md`, `specs/07_KNOWN_GAPS.md`,
+    `specs/US_NOTES.md`, `specs/03_MASTER_PRODUCTION_SPEC.md`,
+    `CONTRIBUTING.md`, `examples/README.md`, and
+    `examples/dynamic-site/index.html`.
+- Housekeeping: merged duplicate `### Added`, `### Changed`, and `### Fixed`
+  sections in `[1.0.0]` below (every bullet preserved verbatim).
 
 ### Security
 
-- Updated transitive Vite and Undici to patched releases.
-
-- `vite` now resolves to 8.1.6 through a scoped `'vite@<8.1.6'` override in
-  `pnpm-workspace.yaml`, closing five Dependabot advisories filed against
-  8.1.5: GHSA-587h-7wmj-h5pm (CVE-2026-112942, `launch-editor`'s
-  `fs.existsSync()` existence check can be bypassed on Windows),
-  GHSA-698v-4r3x-3vcv (CVE-2026-112943, `escapeCmdArgs()` omits `%` escaping
-  on Windows), GHSA-r825-w8mm-5pxw (CVE-2026-112944, editor CLI flag
-  misinterpretation allowing arbitrary command execution for some editors),
-  GHSA-rq7h-c2jc-7f22 (CVE-2026-112946, files outside `server.fs.allow` could
-  be served when project paths match system paths) and GHSA-9jrq-w75r-8gcw
-  (CVE-2026-112945, cross-origin script execution through Vite custom
-  middleware). `vite` reaches the tree only as an auto-installed peer of
-  `vitest`, so the override changes no published package, keeps the fix inside
-  the range `vitest` already declares, and leaves the zero-runtime-dependency
-  rule (G-2) intact.
-- Three dev-only transitive dependencies now resolve to their patched
-  releases through `overrides` in `pnpm-workspace.yaml`: `undici` 7.29.1
-  (TLS certificate validation bypass through dropped connect options in
-  `BalancedPool`, and cross-user disclosure through degenerate private cache
-  directives), `sharp` 0.35.5 (the libheif and librsvg advisories), and
-  `source-map-js` 1.2.2 (event-loop denial of service through indexed
-  source-map section offsets). Every one of them arrives through
-  `devDependencies` — `miniflare` under `wrangler`, `jsdom`, and `postcss` under
-  `tsup` — so nothing changes in a published package and the
-  zero-runtime-dependency rule (G-2) still holds.
-- `esbuild` 0.28.1 joins the same override set for the GHSA-g7r4-m6w7-qqqr
-  dev-server advisory. `vite` 8.1.5 still declares `esbuild@^0.27.x`, so a
-  plain refresh would keep 0.27.7 in the lockfile; the scoped override moves
-  every consumer (`vite`, `wrangler`, `tsup`) onto 0.28.1 without a major
-  `vite` bump.
-- `undici` and `sharp` need the override because the vulnerable versions are
-  declared exactly, not by range: `miniflare` asks for `sharp: "0.35.2"` and
-  `undici: "7.28.0"` with no caret, and the newest 4.x release
-  (`4.20260730.0`) still pins that pair, so no refresh can move them. The
-  corrected pins only appear in the `miniflare` 5 line, which is beta-only
-  today, and reaching it through `wrangler` would put a beta test harness in
-  the dev path. `source-map-js` is different — `postcss` and `css-tree` both
-  ask for `^1.2.1`, so a re-resolution would have picked 1.2.2 up on its own;
-  it is pinned anyway so the lockfile cannot drift back. The overrides use
-  scoped selectors (`'undici@<7.29.1'`) so they rewrite only the vulnerable
-  range and leave a future 8.x resolution untouched.
-
+- Current `pnpm-workspace.yaml` scoped dev-only overrides (8 entries;
+  supersedes intermediate `#29`/`#36`/`#37` pins — `0` `pnpm audit` advisories
+  across all severities):
+  - `"esbuild@<0.28.2": 0.28.2`
+  - `"nanoid@>=3.0.0 <3.3.18": 3.3.20`
+  - `"ws@>=8.0.0 <8.23.2": 8.23.4`
+  - `"sharp@<0.35.6": 0.35.6`
+  - `"semver@>=7.0.0 <7.8.6": 7.8.6`
+  - `"undici@>=8.0.0 <8.14.1": 8.14.1`
+  - `"source-map-js@<1.3.0": 1.3.0`
+  - `"vite@<8.4.6": 8.4.6`
+  Every entry arrives through `devDependencies`, leaving shipped packages and
+  the zero-runtime-dependency rule (G-2) unchanged.
+- Advisories closed by the intermediate pins, still covered by the versions
+  above:
+  - `vite`: GHSA-587h-7wmj-h5pm (CVE-2026-112942, `launch-editor`'s
+    `fs.existsSync()` check can be bypassed on Windows), GHSA-698v-4r3x-3vcv
+    (CVE-2026-112943, `escapeCmdArgs()` omits `%` escaping on Windows),
+    GHSA-r825-w8mm-5pxw (CVE-2026-112944, editor CLI flag misinterpretation
+    allowing command execution), GHSA-rq7h-c2jc-7f22 (CVE-2026-112946, files
+    outside `server.fs.allow` served when project paths match system paths) and
+    GHSA-9jrq-w75r-8gcw (CVE-2026-112945, cross-origin script execution through
+    custom middleware).
+  - `esbuild`: GHSA-g7r4-m6w7-qqqr (dev server).
+  - `undici`: TLS certificate validation bypass through dropped connect options
+    in `BalancedPool`, and cross-user disclosure through degenerate private cache
+    directives.
+  - `sharp`: the libheif and librsvg advisories.
+  - `source-map-js`: event-loop denial of service through indexed source-map
+    section offsets.
 - Every CodeQL finding on `main` is closed at its source rather than
   suppressed. The two `xss-through-dom` alerts in `packages/core/src/blocking.ts`
   were real sink rules: a gated element's `data-cmp-src` is DOM text, and both
@@ -118,9 +282,10 @@ All notable changes to this project are documented in this file.
   guard unnoticed.
 - `scripts/release-prepare.mjs` escapes the full regex metacharacter set —
   backslash included — when interpolating the version into the changelog
-  heading pattern, and the network-silence e2e spec parses URLs and compares
-  `hostname` exactly instead of substring-matching or using unanchored
-  patterns.
+  heading pattern, and the network-silence e2e spec parses URLs via
+  `isHost()` to compare `hostname` exactly for positive/loader assertions while
+  retaining conservative `url.includes(...)` matching in `forbiddenHits`.
+
 ## [1.1.1] - 2026-07-29
 
 ### Fixed
@@ -214,6 +379,60 @@ All notable changes to this project are documented in this file.
   embedding the complete synchronous head bootstrap instead of relying on the
   repository-only example server to replace a placeholder. The release audit
   now pins every embedded copy to the packaged v1 artifact.
+- The dedicated-account Worker purge gate now advances beyond the maximum
+  supported retention window instead of assuming the default retention, and
+  its exported boundary constant carries the required TSDoc.
+- The manual Worker account gate now applies migrations through the configured
+  `DB` binding instead of a hard-coded test database name, and its setup
+  explicitly requires `DB.remote: true` in the ignored test-only Wrangler
+  config so the scheduled handler purges the deployed receipt.
+- Listener teardown now retains the CMP that owns the first successfully
+  confirmed numeric listener ID. A later unrelated `window.__tcfapi`
+  replacement can no longer receive or collide with that provider-local ID,
+  while queued-stub handoff still binds ownership to the live CMP at
+  confirmation time.
+- TCF readiness now requires a successful `addEventListener` callback before
+  the absolute discovery deadline. A silent queued stub no longer publishes
+  irreversible `source: "tcf"` readiness, asynchronous registration rejection
+  resumes bounded discovery, and a late success confirmation is removed rather
+  than displacing the configured `none` / fallback handoff.
+- A delayed polling task now checks the absolute discovery deadline before
+  accepting a newly visible CMP, so a provider installed only after timeout
+  cannot suppress the required `none` / fallback result.
+- A CMP that synchronously rejects TCF listener registration no longer leaves
+  the bridge permanently ready with `source: "tcf"` and no listener. Discovery
+  keeps polling until another provider accepts registration or the configured
+  timeout activates the normal `none` / fallback path.
+- Synchronous fallback event replay is now held until all three forwarding
+  subscriptions are installed and removable. If later setup fails, every
+  established subscription is cleaned up, staged events are discarded, and the
+  bridge fails closed to `source: "none"` instead of exposing stale fallback
+  readiness or consent.
+- Bridge teardown now removes an external listener through the currently active
+  same-window `__tcfapi` provider. This covers the standard queued-stub handoff
+  where the real CMP replaces the stub before returning the listener ID; reset
+  and late post-reset callbacks no longer strand listeners on the replacement
+  CMP.
+- Each consent layer now releases exactly its own focus trap. Opening
+  preferences over a `modal`-layout banner previously overwrote the banner's
+  release function, leaking its `keydown` listener, and a decision taken in the
+  second layer then released the preferences trap in the banner's place.
+- A gated script queued under a grant no longer executes if consent is withdrawn
+  while the queue is parked on a slower gate. Each gate's consent is re-read
+  immediately before it runs, and a skipped gate stays eligible for a later
+  grant.
+- `blocking.reloadOnWithdraw: true` no longer reloads the page for a gate that
+  never ran — one still queued behind a slower gate, detached before its turn, or
+  that failed to be re-created. A reload is reserved for effects that exist.
+- An inline `data-cmp-type="module"` gate is now awaited, so a following classic
+  gate can no longer run ahead of it. Module evaluation is deferred even inline.
+- A generic `data-cmp-placeholder` gate keeps its own `src`. It was previously
+  stripped on block but restored only for iframes, permanently breaking a gated
+  `img` or `video` once consent arrived.
+- An omitted `enabled` value in the standalone Consent Mode head configuration
+  now remains side-effect-free, matching the public configuration default.
+- Traceability verification evidence must reference a configured
+  unit/E2E/accessibility test or a supported named CI gate.
 
 ### Added
 
@@ -314,76 +533,6 @@ All notable changes to this project are documented in this file.
 - A layout-shift gate (`tests/hardening.e2e.spec.ts`) proving the banner and
   preferences overlay contribute nothing to Cumulative Layout Shift, plus a
   companion test that displaces real content to prove the measurement works.
-
-### Changed
-
-- `@libreconsent/ui` now declares `@libreconsent/core ^1.0.0` as its required
-  peer dependency, while retaining the workspace link used for development.
-- `getConfig()` now always reports a `usPrivacy` object, defaulting to
-  `{ enabled: false, regions: ["US"], respectGPC: true }`. Existing
-  configurations are unaffected: with `enabled` false nothing about their
-  behavior changes.
-- `ConsentState` gained two never-persisted markers, `implied` and `gpcApplied`,
-  and `ready.consent` can now be non-null alongside a `reason` of `new`,
-  `expired` or `revision` — `reason` describes what storage held, not what is
-  active. Renderers should branch on `ready.consent` rather than `reason` to
-  decide whether to ask for a decision.
-- `ConsentRenderer` gained an optional `showOptOut()` intent. Existing renderers
-  keep satisfying the interface, and the intent stays inert without one.
-- The `blocking` configuration object now always reports a `blocklist` array
-  from `getConfig()`, defaulting to `[]`. Existing configurations are
-  unaffected; an empty blocklist installs nothing at all.
-- The published size ceilings were re-baselined once, from measurement rather
-  than the pre-code estimate: core **12 kB** gzipped (was 8 kB) and core+ui
-  **19 kB** (was 15 kB); the bridge (4 kB) and head snippet (1.5 kB) are
-  unchanged. Today's build is well inside them — core 7.96 kB, core+ui
-  14.62 kB — and they remain hard CI failures. Nothing about the shipped code
-  grew as a result of this change.
-
-### Known limitations
-
-- Bridge discovery is same-window only. Cross-frame locator/proxy support,
-  legitimate-interest and vendor-level consent, TC-string decoding, and direct
-  service-purpose mapping remain outside Phase 7. GPP detection, parsing,
-  emission, and `__gpp` provider behavior are also excluded.
-- Under the US opt-out model, third-party tags released by the implied grant
-  will set their own cookies before the visitor has decided anything. Nothing of
-  libreconsent's reaches storage first, but that is the regime working as
-  designed, and it is the substantive difference from the EEA model.
-- `analytics_storage` is not denied by a Global Privacy Control opt-out. GPC is
-  a do-not-sell-or-share signal rather than a blanket opt-out; map
-  `analytics_storage` to a category the opt-out denies if you take a stricter
-  view.
-- Whether a stored explicit decision may outrank a later GPC signal is a
-  judgement call rather than settled law. The reasoning and a
-  conflict-notification nuance from CCPA § 7025(c)(3) worth reviewing with
-  counsel are documented in `specs/US_NOTES.md`.
-- No IAB GPP or US Privacy string is emitted. Google receives GPC directly and
-  applies restricted data processing itself in applicable states; a site that
-  needs Google Ad Manager to see the opt-out through a string needs something
-  else in front of its ad tags.
-- Real GPC-enabled browsers are not exercised in CI. Playwright has no native
-  GPC context option, so the end-to-end tests simulate the signal with a
-  `Sec-GPC` header and an injected `navigator.globalPrivacyControl`.
-- The BLK-4 net is explicitly **not** a guarantee, and the declarative markup
-  remains the guaranteed path. Interception has to happen before a script
-  enters the document — once a `<script src>` is inserted the browser has
-  already started fetching it, and neither detaching it nor changing its type
-  cancels execution.
-- **Only `<script src>` is intercepted.** A pattern has no effect on image
-  pixels, `fetch`, `sendBeacon`, `<iframe>`, preloads, Workers or dynamic
-  `import()`. Also uncovered: parser-inserted scripts, `document.write()` (even
-  when a vendor calls it at runtime), dynamically injected *inline* scripts, and
-  code that goes around the patched entry points.
-- Enabling a blocklist patches the `src` setter and `setAttribute` on
-  `HTMLScriptElement.prototype`. This is a deliberate global side effect: it is
-  installed only when at least one pattern is configured, affects no other
-  element type, is reverted by `reset()`, and will not uninstall another
-  library's later patch.
-- `reloadOnWithdraw` does not cover a blocklisted script that loaded because
-  consent was already granted when it was injected; such a script is never
-  tracked as a gate.
-
 - Phase 4 UI: `@libreconsent/ui` ships `mount(api, options?)`, rendering the
   consent banner (`bar-bottom`, `box` or `modal`) and the preferences modal in
   an open shadow root, with a light-DOM fallback. Accept all and reject all are
@@ -455,6 +604,28 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- `@libreconsent/ui` now declares `@libreconsent/core ^1.0.0` as its required
+  peer dependency, while retaining the workspace link used for development.
+- `getConfig()` now always reports a `usPrivacy` object, defaulting to
+  `{ enabled: false, regions: ["US"], respectGPC: true }`. Existing
+  configurations are unaffected: with `enabled` false nothing about their
+  behavior changes.
+- `ConsentState` gained two never-persisted markers, `implied` and `gpcApplied`,
+  and `ready.consent` can now be non-null alongside a `reason` of `new`,
+  `expired` or `revision` — `reason` describes what storage held, not what is
+  active. Renderers should branch on `ready.consent` rather than `reason` to
+  decide whether to ask for a decision.
+- `ConsentRenderer` gained an optional `showOptOut()` intent. Existing renderers
+  keep satisfying the interface, and the intent stays inert without one.
+- The `blocking` configuration object now always reports a `blocklist` array
+  from `getConfig()`, defaulting to `[]`. Existing configurations are
+  unaffected; an empty blocklist installs nothing at all.
+- The published size ceilings were re-baselined once, from measurement rather
+  than the pre-code estimate: core **12 kB** gzipped (was 8 kB) and core+ui
+  **19 kB** (was 15 kB); the bridge (4 kB) and head snippet (1.5 kB) are
+  unchanged. Today's build is well inside them — core 7.96 kB, core+ui
+  14.62 kB — and they remain hard CI failures. Nothing about the shipped code
+  grew as a result of this change.
 - Updated the root project status from the obsolete Phase 0 stub description
   to the completed Phase 1 core scope and next Phase 2 milestone.
 - Recorded CM-4's explicit Phase 2 documentation and Phase 3 basic-mode BLK
@@ -465,62 +636,49 @@ All notable changes to this project are documented in this file.
   placeholder string kept real `gtag.js` from firing any tag at all, which would
   have made the flagship network-silence assertions vacuous.
 
-### Fixed
+### Known limitations
 
-- The dedicated-account Worker purge gate now advances beyond the maximum
-  supported retention window instead of assuming the default retention, and
-  its exported boundary constant carries the required TSDoc.
-- The manual Worker account gate now applies migrations through the configured
-  `DB` binding instead of a hard-coded test database name, and its setup
-  explicitly requires `DB.remote: true` in the ignored test-only Wrangler
-  config so the scheduled handler purges the deployed receipt.
-- Listener teardown now retains the CMP that owns the first successfully
-  confirmed numeric listener ID. A later unrelated `window.__tcfapi`
-  replacement can no longer receive or collide with that provider-local ID,
-  while queued-stub handoff still binds ownership to the live CMP at
-  confirmation time.
-- TCF readiness now requires a successful `addEventListener` callback before
-  the absolute discovery deadline. A silent queued stub no longer publishes
-  irreversible `source: "tcf"` readiness, asynchronous registration rejection
-  resumes bounded discovery, and a late success confirmation is removed rather
-  than displacing the configured `none` / fallback handoff.
-- A delayed polling task now checks the absolute discovery deadline before
-  accepting a newly visible CMP, so a provider installed only after timeout
-  cannot suppress the required `none` / fallback result.
-- A CMP that synchronously rejects TCF listener registration no longer leaves
-  the bridge permanently ready with `source: "tcf"` and no listener. Discovery
-  keeps polling until another provider accepts registration or the configured
-  timeout activates the normal `none` / fallback path.
-- Synchronous fallback event replay is now held until all three forwarding
-  subscriptions are installed and removable. If later setup fails, every
-  established subscription is cleaned up, staged events are discarded, and the
-  bridge fails closed to `source: "none"` instead of exposing stale fallback
-  readiness or consent.
-- Bridge teardown now removes an external listener through the currently active
-  same-window `__tcfapi` provider. This covers the standard queued-stub handoff
-  where the real CMP replaces the stub before returning the listener ID; reset
-  and late post-reset callbacks no longer strand listeners on the replacement
-  CMP.
-- Each consent layer now releases exactly its own focus trap. Opening
-  preferences over a `modal`-layout banner previously overwrote the banner's
-  release function, leaking its `keydown` listener, and a decision taken in the
-  second layer then released the preferences trap in the banner's place.
-- A gated script queued under a grant no longer executes if consent is withdrawn
-  while the queue is parked on a slower gate. Each gate's consent is re-read
-  immediately before it runs, and a skipped gate stays eligible for a later
-  grant.
-- `blocking.reloadOnWithdraw: true` no longer reloads the page for a gate that
-  never ran — one still queued behind a slower gate, detached before its turn, or
-  that failed to be re-created. A reload is reserved for effects that exist.
-- An inline `data-cmp-type="module"` gate is now awaited, so a following classic
-  gate can no longer run ahead of it. Module evaluation is deferred even inline.
-- A generic `data-cmp-placeholder` gate keeps its own `src`. It was previously
-  stripped on block but restored only for iframes, permanently breaking a gated
-  `img` or `video` once consent arrived.
-- An omitted `enabled` value in the standalone Consent Mode head configuration
-  now remains side-effect-free, matching the public configuration default.
-- Traceability verification evidence must reference a configured
-  unit/E2E/accessibility test or a supported named CI gate.
+- Bridge discovery is same-window only. Cross-frame locator/proxy support,
+  legitimate-interest and vendor-level consent, TC-string decoding, and direct
+  service-purpose mapping remain outside Phase 7. GPP detection, parsing,
+  emission, and `__gpp` provider behavior are also excluded.
+- Under the US opt-out model, third-party tags released by the implied grant
+  will set their own cookies before the visitor has decided anything. Nothing of
+  libreconsent's reaches storage first, but that is the regime working as
+  designed, and it is the substantive difference from the EEA model.
+- `analytics_storage` is not denied by a Global Privacy Control opt-out. GPC is
+  a do-not-sell-or-share signal rather than a blanket opt-out; map
+  `analytics_storage` to a category the opt-out denies if you take a stricter
+  view.
+- Whether a stored explicit decision may outrank a later GPC signal is a
+  judgement call rather than settled law. The reasoning and a
+  conflict-notification nuance from CCPA § 7025(c)(3) worth reviewing with
+  counsel are documented in `specs/US_NOTES.md`.
+- No IAB GPP or US Privacy string is emitted. Google receives GPC directly and
+  applies restricted data processing itself in applicable states; a site that
+  needs Google Ad Manager to see the opt-out through a string needs something
+  else in front of its ad tags.
+- Real GPC-enabled browsers are not exercised in CI. Playwright has no native
+  GPC context option, so the end-to-end tests simulate the signal with a
+  `Sec-GPC` header and an injected `navigator.globalPrivacyControl`.
+- The BLK-4 net is explicitly **not** a guarantee, and the declarative markup
+  remains the guaranteed path. Interception has to happen before a script
+  enters the document — once a `<script src>` is inserted the browser has
+  already started fetching it, and neither detaching it nor changing its type
+  cancels execution.
+- **Only `<script src>` is intercepted.** A pattern has no effect on image
+  pixels, `fetch`, `sendBeacon`, `<iframe>`, preloads, Workers or dynamic
+  `import()`. Also uncovered: parser-inserted scripts, `document.write()` (even
+  when a vendor calls it at runtime), dynamically injected *inline* scripts, and
+  code that goes around the patched entry points.
+- Enabling a blocklist patches the `src` setter and `setAttribute` on
+  `HTMLScriptElement.prototype`. This is a deliberate global side effect: it is
+  installed only when at least one pattern is configured, affects no other
+  element type, is reverted by `reset()`, and will not uninstall another
+  library's later patch.
+- `reloadOnWithdraw` does not cover a blocklisted script that loaded because
+  consent was already granted when it was injected; such a script is never
+  tracked as a gate.
 
 [Unreleased]: https://github.com/nicolasestrem/libreconsent/compare/v1.1.1...HEAD
 [1.1.1]: https://github.com/nicolasestrem/libreconsent/compare/v1.1.0...v1.1.1

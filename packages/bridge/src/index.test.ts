@@ -165,7 +165,15 @@ describe("configuration", () => {
 
   test.each([
     [{ timeoutMs: 0 }, "timeoutMs"],
+    [{ timeoutMs: -1 }, "timeoutMs"],
     [{ timeoutMs: 1.5 }, "timeoutMs"],
+    [{ timeoutMs: Number.NaN }, "timeoutMs"],
+    [{ timeoutMs: Number.POSITIVE_INFINITY }, "timeoutMs"],
+    [{ timeoutMs: Number.NEGATIVE_INFINITY }, "timeoutMs"],
+    [{ timeoutMs: 2_147_483_648 }, "timeoutMs"],
+    [{ timeoutMs: Number.MAX_SAFE_INTEGER }, "timeoutMs"],
+    [{ timeoutMs: "10" as never }, "timeoutMs"],
+    [{ timeoutMs: null as never }, "timeoutMs"],
     [
       {
         purposeMapping: {
@@ -248,6 +256,63 @@ describe("configuration", () => {
           analytics: { purposes: [1, 7], match: "all" },
         },
         fallback,
+      }),
+    ).toThrow("materially different");
+  });
+
+  test("accepts the maximum 32-bit signed integer timeoutMs", () => {
+    vi.useFakeTimers();
+    const ready = vi.fn();
+    const api = start({ timeoutMs: 2_147_483_647 });
+    api.on("ready", ready);
+
+    expect(initBridge({ timeoutMs: 2_147_483_647 })).toBe(api);
+    vi.advanceTimersByTime(1000);
+    expect(ready).not.toHaveBeenCalled();
+  });
+
+  test("compares purposeMapping keys in deterministic code-unit order without localeCompare", () => {
+    vi.useFakeTimers();
+    const localeCompare = vi.spyOn(String.prototype, "localeCompare");
+    const first = start({
+      timeoutMs: 50,
+      purposeMapping: {
+        a: { purposes: [1], match: "all" },
+        "a,": { purposes: [2], match: "any" },
+        "a!": { purposes: [3], match: "any" },
+        A: { purposes: [4], match: "all" },
+        b: { purposes: [5], match: "all" },
+        ä: { purposes: [6], match: "all" },
+        z: { purposes: [7], match: "all" },
+      },
+    });
+    const second = initBridge({
+      timeoutMs: 50,
+      purposeMapping: {
+        z: { purposes: [7], match: "all" },
+        ä: { purposes: [6], match: "all" },
+        b: { purposes: [5], match: "all" },
+        A: { purposes: [4], match: "all" },
+        "a!": { purposes: [3], match: "any" },
+        "a,": { purposes: [2], match: "any" },
+        a: { purposes: [1], match: "all" },
+      },
+    });
+
+    expect(second).toBe(first);
+    expect(localeCompare).not.toHaveBeenCalled();
+    expect(() =>
+      initBridge({
+        timeoutMs: 50,
+        purposeMapping: {
+          z: { purposes: [7], match: "all" },
+          ä: { purposes: [6], match: "all" },
+          b: { purposes: [5], match: "all" },
+          A: { purposes: [4], match: "all" },
+          "a!": { purposes: [3], match: "all" },
+          "a,": { purposes: [2], match: "any" },
+          a: { purposes: [1], match: "all" },
+        },
       }),
     ).toThrow("materially different");
   });
@@ -496,6 +561,38 @@ describe("TCF observation", () => {
 
     expect(consent).not.toHaveBeenCalled();
     expect(api.getConsent()).toBeNull();
+  });
+
+  test("never reads a purpose grant inherited from a polluted Object.prototype", () => {
+    // A CMP may omit refused purposes instead of reporting them as `false`.
+    Object.defineProperty(Object.prototype, "2", {
+      configurable: true,
+      value: true,
+      writable: true,
+    });
+    let categories: Record<string, boolean> | undefined;
+    try {
+      setTcfApi((_command, _version, callback) => {
+        invokeTcfCallback(callback, tcfData({ 1: true, 3: true, 4: true }));
+      });
+      const api = start({
+        purposeMapping: {
+          all: { purposes: [1, 2, 3, 4], match: "all" },
+          any: { purposes: [2], match: "any" },
+          granted: { purposes: [1, 3], match: "all" },
+        },
+      });
+
+      categories = api.getConsent()?.categories;
+    } finally {
+      Reflect.deleteProperty(Object.prototype, "2");
+    }
+    expect(categories).toEqual({
+      necessary: true,
+      all: false,
+      any: false,
+      granted: true,
+    });
   });
 
   test("suppresses duplicates and emits change only for later material state", () => {
@@ -1534,5 +1631,89 @@ describe("fallback handoff", () => {
 
     expect(fallback.listenerCount()).toBe(0);
     expect(fallback.reset).not.toHaveBeenCalled();
+  });
+
+  test("fingerprints categories and services in deterministic code-unit order without localeCompare", () => {
+    vi.useFakeTimers();
+    const localeCompare = vi.spyOn(String.prototype, "localeCompare");
+    const fallback = new FallbackStub();
+    const api = start({ timeoutMs: 10, fallback: () => fallback });
+    const consent = vi.fn();
+    const change = vi.fn();
+    api.on("consent", consent);
+    api.on("change", change);
+
+    vi.advanceTimersByTime(10);
+    fallback.emitReady(null);
+    fallback.emit("consent", {
+      categories: {
+        necessary: true,
+        ab: false,
+        "a\u00adb": true,
+        ä: true,
+        z: false,
+        A: true,
+        a: false,
+        "a,": true,
+      },
+      services: {
+        ab: false,
+        "a\u00adb": true,
+        ä: true,
+        z: false,
+        A: true,
+        a: false,
+        "a,": true,
+      },
+    });
+    fallback.emit("change", {
+      categories: {
+        "a,": true,
+        a: false,
+        A: true,
+        z: false,
+        ä: true,
+        "a\u00adb": true,
+        ab: false,
+        necessary: true,
+      },
+      services: {
+        "a,": true,
+        a: false,
+        A: true,
+        z: false,
+        ä: true,
+        "a\u00adb": true,
+        ab: false,
+      },
+    });
+
+    expect(consent).toHaveBeenCalledOnce();
+    expect(change).not.toHaveBeenCalled();
+    expect(localeCompare).not.toHaveBeenCalled();
+
+    fallback.emit("change", {
+      categories: {
+        "a,": true,
+        a: false,
+        A: true,
+        z: false,
+        ä: true,
+        "a\u00adb": false,
+        ab: false,
+        necessary: true,
+      },
+      services: {
+        "a,": true,
+        a: false,
+        A: true,
+        z: false,
+        ä: true,
+        "a\u00adb": true,
+        ab: false,
+      },
+    });
+
+    expect(change).toHaveBeenCalledOnce();
   });
 });

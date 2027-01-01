@@ -8,6 +8,7 @@ import type {
 } from "@libreconsent/core";
 import { applicableServices, type RenderContext } from "./context";
 import { el } from "./dom";
+import { hasOwn } from "./i18n";
 
 /** Handlers wired to the second-layer buttons. */
 export interface PreferencesActions {
@@ -57,9 +58,10 @@ function isRenderable(
 function cookieTable(
   context: RenderContext,
   rows: CookieTableRow[],
+  labelledBy: string,
 ): HTMLElement {
   const columns = COOKIE_COLUMNS.filter((column) =>
-    rows.some((row) => row[column] !== undefined),
+    rows.some((row) => hasOwn(row, column) && row[column] !== undefined),
   );
   const head = el("tr", {}, [
     el("th", { scope: "col" }, [context.t("ui.cookies.name")]),
@@ -73,12 +75,12 @@ function cookieTable(
       el("td", {}, [row.name]),
       el("td", {}, [context.t(row.purpose)]),
       ...columns.map((column: OptionalColumn) => {
-        const value = row[column];
+        const value = hasOwn(row, column) ? row[column] : undefined;
         return el("td", {}, [value === undefined ? "—" : context.t(value)]);
       }),
     ]),
   );
-  return el("table", { class: "lc-table" }, [
+  return el("table", { class: "lc-table", "aria-labelledby": labelledBy }, [
     el("thead", {}, [head]),
     el("tbody", {}, body),
   ]);
@@ -87,14 +89,24 @@ function cookieTable(
 function cookieDisclosure(
   context: RenderContext,
   service: NormalizedServiceConfig,
+  labelledBy: string,
 ): HTMLElement[] {
   if (service.cookies.length === 0) {
     return [];
   }
   const panelId = context.id(`cookies-${service.id}`);
-  const panel = el("div", { class: "lc-cookies", id: panelId, hidden: true }, [
-    cookieTable(context, service.cookies),
-  ]);
+  const panel = el(
+    "div",
+    {
+      class: "lc-cookies",
+      id: panelId,
+      role: "region",
+      "aria-labelledby": labelledBy,
+      tabindex: "0",
+      hidden: true,
+    },
+    [cookieTable(context, service.cookies, labelledBy)],
+  );
   const toggle = el(
     "button",
     {
@@ -116,11 +128,11 @@ function cookieDisclosure(
   return [toggle, panel];
 }
 
-function checkbox(labelledBy: string): HTMLInputElement {
+function checkbox(id: string): HTMLInputElement {
   const input = document.createElement("input");
   input.type = "checkbox";
   input.className = "lc-check";
-  input.setAttribute("aria-labelledby", labelledBy);
+  input.id = id;
   return input;
 }
 
@@ -150,37 +162,49 @@ export function createPreferences(
       const categoryTitleId = context.id(`cat-${category.id}`);
       const services = applicableServices(category, region);
       const control: HTMLElement[] = [];
+      let titleContent: (Node | string)[] = [context.t(category.label)];
 
       if (category.readonly) {
         control.push(
           el("span", { class: "lc-badge" }, [context.t("ui.alwaysOn")]),
         );
       } else {
-        const input = checkbox(categoryTitleId);
+        const categoryInputId = context.id(`in-cat-${category.id}`);
+        const input = checkbox(categoryInputId);
         categoryInputs.set(category.id, input);
         if (services.length === 0) {
           standaloneCategories.push(category.id);
         }
+        titleContent = [
+          el("label", { for: categoryInputId }, [context.t(category.label)]),
+        ];
         control.push(input);
       }
 
       const serviceItems = services.map((service) => {
         const serviceTitleId = context.id(`svc-${service.id}`);
-        const label = el("span", { id: serviceTitleId }, [
-          context.t(service.label),
-        ]);
-        const head: (Node | string)[] = [label];
-        if (!category.readonly) {
-          const input = checkbox(serviceTitleId);
+        const head: (Node | string)[] = [];
+        if (category.readonly) {
+          head.push(
+            el("span", { id: serviceTitleId }, [context.t(service.label)]),
+          );
+        } else {
+          const serviceInputId = context.id(`in-svc-${service.id}`);
+          const input = checkbox(serviceInputId);
           serviceInputs.set(service.id, input);
           input.addEventListener("change", () => {
             syncCategoryFromServices(category);
           });
-          head.push(input);
+          head.push(
+            el("label", { id: serviceTitleId, for: serviceInputId }, [
+              context.t(service.label),
+            ]),
+            input,
+          );
         }
         return el("li", { class: "lc-service" }, [
           el("div", { class: "lc-service-head" }, head),
-          ...cookieDisclosure(context, service),
+          ...cookieDisclosure(context, service, serviceTitleId),
         ]);
       });
 
@@ -189,9 +213,11 @@ export function createPreferences(
         { class: "lc-group", "data-lc-category": category.id },
         [
           el("div", { class: "lc-group-head" }, [
-            el("h3", { class: "lc-group-title", id: categoryTitleId }, [
-              context.t(category.label),
-            ]),
+            el(
+              "h3",
+              { class: "lc-group-title", id: categoryTitleId },
+              titleContent,
+            ),
             ...control,
           ]),
           el("p", { class: "lc-group-desc" }, [
@@ -273,14 +299,15 @@ export function createPreferences(
   );
 
   save.addEventListener("click", () => {
-    const categories: Record<string, boolean> = {};
-    for (const id of standaloneCategories) {
-      categories[id] = categoryInputs.get(id)?.checked === true;
-    }
-    const services: Record<string, boolean> = {};
-    for (const [id, input] of serviceInputs) {
-      services[id] = input.checked;
-    }
+    const categories = Object.fromEntries(
+      standaloneCategories.map((id) => [
+        id,
+        categoryInputs.get(id)?.checked === true,
+      ]),
+    );
+    const services = Object.fromEntries(
+      Array.from(serviceInputs, ([id, input]) => [id, input.checked]),
+    );
     actions.save({ categories, services });
   });
   accept.addEventListener("click", actions.accept);
@@ -322,7 +349,8 @@ export function createPreferences(
     dialog,
     sync(choices: Choices): void {
       for (const [id, input] of serviceInputs) {
-        input.checked = choices.services[id] === true;
+        input.checked =
+          hasOwn(choices.services, id) && choices.services[id] === true;
       }
       for (const [id, input] of categoryInputs) {
         const category = config.categories.find((entry) => entry.id === id);
@@ -330,7 +358,8 @@ export function createPreferences(
           continue;
         }
         if (applicableServices(category, region).length === 0) {
-          input.checked = choices.categories[id] === true;
+          input.checked =
+            hasOwn(choices.categories, id) && choices.categories[id] === true;
           input.indeterminate = false;
         } else {
           syncCategoryFromServices(category);

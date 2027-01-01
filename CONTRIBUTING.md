@@ -144,8 +144,9 @@ accepted limitation (KG-11); please do not "fix" it.
 
 No `eval`, no `new Function`, no assignment to `innerHTML`, `outerHTML`, or
 `insertAdjacentHTML`, and no `document.write` in the shipped browser sources.
-Configured text reaches the DOM through `textContent` only. The source scan in
-`scripts/guardrails.test.mjs` fails the unit-test gate if any of these appear.
+Configured text reaches the DOM through `textContent` or `aria-label` only.
+The source scan in `scripts/guardrails.test.mjs` fails the unit-test gate if
+any of these appear.
 
 The UI must also keep working under a strict CSP without `'unsafe-inline'`;
 `examples/csp-site` is the fixture that proves it.
