@@ -563,6 +563,38 @@ describe("TCF observation", () => {
     expect(api.getConsent()).toBeNull();
   });
 
+  test("never reads a purpose grant inherited from a polluted Object.prototype", () => {
+    // A CMP may omit refused purposes instead of reporting them as `false`.
+    Object.defineProperty(Object.prototype, "2", {
+      configurable: true,
+      value: true,
+      writable: true,
+    });
+    let categories: Record<string, boolean> | undefined;
+    try {
+      setTcfApi((_command, _version, callback) => {
+        invokeTcfCallback(callback, tcfData({ 1: true, 3: true, 4: true }));
+      });
+      const api = start({
+        purposeMapping: {
+          all: { purposes: [1, 2, 3, 4], match: "all" },
+          any: { purposes: [2], match: "any" },
+          granted: { purposes: [1, 3], match: "all" },
+        },
+      });
+
+      categories = api.getConsent()?.categories;
+    } finally {
+      Reflect.deleteProperty(Object.prototype, "2");
+    }
+    expect(categories).toEqual({
+      necessary: true,
+      all: false,
+      any: false,
+      granted: true,
+    });
+  });
+
   test("suppresses duplicates and emits change only for later material state", () => {
     let callback: TcfApiCallback | undefined;
     setTcfApi((command, _version, registered) => {

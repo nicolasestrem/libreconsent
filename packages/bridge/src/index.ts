@@ -685,18 +685,22 @@ class BridgeLifecycle implements BridgeApi {
     gdprApplies: boolean,
     purposeConsents: Record<string, boolean> | null,
   ): void {
+    // Own properties only: a CMP may omit refused purposes, and an inherited
+    // value on a polluted prototype must never read as a grant.
+    const purposeGranted = (purpose: number): boolean =>
+      purposeConsents !== null &&
+      Reflect.apply(Object.prototype.hasOwnProperty, purposeConsents, [
+        purpose,
+      ]) &&
+      purposeConsents[purpose] === true;
     const categories = emptyRecord();
     categories.necessary = true;
     for (const [id, mapping] of Object.entries(this.config.purposeMapping)) {
       categories[id] =
         !gdprApplies ||
         (mapping.match === "all"
-          ? mapping.purposes.every(
-              (purpose) => purposeConsents?.[purpose] === true,
-            )
-          : mapping.purposes.some(
-              (purpose) => purposeConsents?.[purpose] === true,
-            ));
+          ? mapping.purposes.every(purposeGranted)
+          : mapping.purposes.some(purposeGranted));
     }
     const state: BridgeConsentState = {
       source: "tcf",
