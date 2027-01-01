@@ -505,7 +505,7 @@ deliberately policy-free (no `trustedTypes.createPolicy()` call). `iframe`
 embeds, placeholders, `data-cmp-*` attributes, and BLK-4 `TrustedScriptURL`
 pass-through work without a policy. Gated script replay (`recreate()`
 `setAttribute("src", ...)` and `execute()` `textContent = ...`) throws
-`TypeError` (that gate stays closed, without a library error) unless the host
+`TypeError` (every gated script stays closed, without a library error) unless the host
 supplies an allowlisted `default` policy. Both `data-cmp-src` and a declarative
 script's own `src` are restricted to `http:`/`https:` via `restorableSource()`,
 while non-CMP author attributes are copied verbatim.

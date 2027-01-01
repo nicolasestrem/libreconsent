@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- `@libreconsent/core`: `init()` now throws `INVALID_CONFIG` for three
+  configurations it used to accept. `consentMode.defaults` must not carry keys
+  other than `deniedRegions`; `consentMode.defaults.deniedRegions` must not be
+  empty (use `"denied-everywhere"` or omit `defaults`); and `storage.domain` must
+  be a hostname, optionally with a leading dot, so a trailing dot or an
+  underscore is refused.
+- `@libreconsent/bridge`: `initBridge()` now throws `TypeError` for an explicit
+  `timeoutMs: null` (omit it for the `3000` default) and for a `timeoutMs` above
+  `2147483647`.
+- `@libreconsent/worker-log`: consent IDs are stored and queried in lowercase.
+  After deploying the new Worker, apply migration `0002_lowercase_consent_id.sql`;
+  until then, receipts an earlier release stored with uppercase hex digits are not
+  found by `GET /receipts/:consentId`. The core client only sends lowercase IDs.
+
 ### Added
 
 - `examples/theme-studio`, an interactive customizer for the consent banner
@@ -18,7 +34,11 @@ All notable changes to this project are documented in this file.
   `libreconsent-studio` so it never collides with the other example pages.
 - `blocked.label` i18n key in `@libreconsent/core` (`en`: `"Blocked content"`,
   `fr`: `"Contenu bloqué"`), used as `aria-label` on `role="region"` placeholder
-  containers (F-13).
+  containers (F-13). A default locale that omits a built-in core key falls back
+  to the shipped English text instead of showing the raw key, so dictionaries
+  written before this key existed keep working.
+- `packages/worker-log/migrations/0002_lowercase_consent_id.sql`, which
+  lowercases consent IDs stored by earlier releases.
 - Additive root TypeScript type exports: `BlocklistEntry` from
   `@libreconsent/core` and `FabPosition` from `@libreconsent/ui` (F-15).
 - CA `11 CCR § 7025(c)(6)` GPC-honored confirmation in `@libreconsent/ui`:
@@ -76,6 +96,13 @@ All notable changes to this project are documented in this file.
 - **Core (`@libreconsent/core`, M2):**
   - F-01: derived `inline` from `!script.hasAttribute("src")` so rejected
     non-http(s) dynamic `gate()` URLs fail closed without stalling `this.chain`.
+  - Closed the remaining ways one gate could block every later gate on the page:
+    a gate inside a detached container (which could also run after a withdrawal
+    once the container was re-attached), and replacements that never fire `load`
+    or `error` (`nomodule`, an unrecognized `data-cmp-type`, an empty inline
+    module, an inline module refused by CSP).
+  - A gate that throws while being re-created no longer drops the rest of its
+    round, and stays eligible for the next decision.
   - F-05: validated `storage.domain` against RFC 1035/1123 hostnames.
   - F-07: diverted reassigned `src` on already-gated denied scripts, guarded
     non-script receivers, enforced single-evaluation WebIDL coercion (`TypeError`
@@ -119,6 +146,8 @@ All notable changes to this project are documented in this file.
     and rejected explicit `null` synchronously.
   - Bridge F-24: compared `purposeMapping` keys and state fingerprints in
     deterministic UTF-16 code-unit order without `localeCompare`.
+  - Bridge: purpose grants are read from own properties only, so a polluted
+    `Object.prototype` cannot turn a purpose the CMP omitted into a grant.
   - Worker-Log F-06: checked bearer auth (`401`) strictly before decoding
     malformed percent-encoding (`400`) on `GET /receipts/:consentId`.
   - Worker-Log F-25: switched to fatal UTF-8 decoding and RFC 9110
@@ -154,8 +183,8 @@ All notable changes to this project are documented in this file.
 - **Tier-5 adversarial hardening (M6):**
   - `packages/worker-log`: normalized UUIDv4 `consentId` values to lowercase in
     `validatePayload()` and `handleGet()` so rate-limit keys and D1 audit
-    queries cannot split or bypass on hex case (existing live D1 deployments
-    with uppercase rows need a one-time lowercase backfill).
+    queries cannot split or bypass on hex case (see the upgrade notes for
+    existing deployments).
   - `packages/core/src/blocking.ts`: made `data-cmp-src` authoritative when
     copying attributes in `recreate()` (closing stale-`src` execution on denied
     reassigned non-http(s) URLs), matched `localName === "script"` in `kindOf()`
@@ -166,8 +195,9 @@ All notable changes to this project are documented in this file.
     `tabindex="0"` on `.lc-cookies` so expanded 5-column cookie tables are
     keyboard-scrollable at `320×568` (`0` `axe-core` serious violations).
   - `scripts/check-workflows.mjs`: decoded standard YAML double-quoted escapes
-    (`\xXX`, `\uXXXX`, `\UXXXXXXXX`, `\/`, `\"`, `\\`) and rejected unsupported
-    escapes or literal backslashes in `uses:` values.
+    (`\xXX`, `\uXXXX`, `\UXXXXXXXX`, `\/`, `\"`, `\\`), rejected unsupported
+    escapes or literal backslashes in `uses:` values, and rejected flow-style
+    steps with a quoted `uses` key.
   - `examples/theme-studio`: wrapped export `.code-block` regions to eliminate
     `axe-core` `scrollable-region-focusable`; darkened light `--studio-pass`
     (`#1a7f37` → `#116329`, `5.74:1`) and light `--studio-fail` (`#cf222e` →
@@ -205,6 +235,23 @@ All notable changes to this project are documented in this file.
   - `"vite@<8.4.6": 8.4.6`
   Every entry arrives through `devDependencies`, leaving shipped packages and
   the zero-runtime-dependency rule (G-2) unchanged.
+- Advisories closed by the intermediate pins, still covered by the versions
+  above:
+  - `vite`: GHSA-587h-7wmj-h5pm (CVE-2026-112942, `launch-editor`'s
+    `fs.existsSync()` check can be bypassed on Windows), GHSA-698v-4r3x-3vcv
+    (CVE-2026-112943, `escapeCmdArgs()` omits `%` escaping on Windows),
+    GHSA-r825-w8mm-5pxw (CVE-2026-112944, editor CLI flag misinterpretation
+    allowing command execution), GHSA-rq7h-c2jc-7f22 (CVE-2026-112946, files
+    outside `server.fs.allow` served when project paths match system paths) and
+    GHSA-9jrq-w75r-8gcw (CVE-2026-112945, cross-origin script execution through
+    custom middleware).
+  - `esbuild`: GHSA-g7r4-m6w7-qqqr (dev server).
+  - `undici`: TLS certificate validation bypass through dropped connect options
+    in `BalancedPool`, and cross-user disclosure through degenerate private cache
+    directives.
+  - `sharp`: the libheif and librsvg advisories.
+  - `source-map-js`: event-loop denial of service through indexed source-map
+    section offsets.
 - Every CodeQL finding on `main` is closed at its source rather than
   suppressed. The two `xss-through-dom` alerts in `packages/core/src/blocking.ts`
   were real sink rules: a gated element's `data-cmp-src` is DOM text, and both
@@ -238,24 +285,6 @@ All notable changes to this project are documented in this file.
   heading pattern, and the network-silence e2e spec parses URLs via
   `isHost()` to compare `hostname` exactly for positive/loader assertions while
   retaining conservative `url.includes(...)` matching in `forbiddenHits`.
-
-### Deferred / Owner decisions
-
-- Cutting and publishing `v1.1.2` / `v1.2.0` (npm `@libreconsent/core@1.1.1`
-  predates PR `#31`/`#35` security fixes and M1–M6 changes).
-- Pushing `chore/deep-maintenance-2026-12`, opening a PR, or merging.
-- Deleting 24 stale remote branches.
-- Enabling GitHub Secret Scanning, Push Protection, and Ruleset `19899398`
-  required status checks.
-- Legal-counsel review of `D-044` silent stored-decision precedence against the
-  CPPA August 2026 `11 CCR § 7025(c)(3)` memo.
-- Risky major bumps deferred: `typescript@7.1.2` (native Go), `tsup@9.0.0`,
-  `size-limit@14.3.0`, and `pnpm@12.31.0`.
-- `vitest.config.ts:1:1` Vite 8.4.6 `configLoader: 'native'` notice (no clean
-  fix without modifying root `package.json` `"type": "module"` or
-  `tsconfig.json` `*.mts` include; see `specs/07_KNOWN_GAPS.md` `KG-17`).
-- Local VM Node `22.23.5` vs `engines.node >=24` (`.npmrc` `engine-strict=true`
-  and `engines.node` intentionally preserved).
 
 ## [1.1.1] - 2026-07-29
 

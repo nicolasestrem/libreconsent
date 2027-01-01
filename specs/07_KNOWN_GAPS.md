@@ -18,7 +18,7 @@ Accepted limitations and open technical risks, documented up front. IDs are `KG-
 | KG-12 | **Safari ITP caps script-written cookie lifetime (~7 days in some contexts)**, potentially shortening effective consent persistence vs `expiresDays`. | watch | Acceptable at launch (re-prompt is lawful); document; server-set cookie via worker-log is a possible future mitigation. |
 | KG-13 | **The bridge has not been validated on a real AdSense domain using Google Privacy & messaging.** | watch | Unit and browser fixtures prove the read-only API contract, teardown, and side-effect boundaries, but v1 makes no production-interoperability claim until a controlled real-domain test is completed. |
 | KG-14 | **Firefox and Safari compatibility are unverified.** | watch | Chromium is the only automated browser smoke while the project has no adoption pressure (`D-058` superseded by `D-066`). Add focused cross-browser coverage only when a real consumer, reported defect, or supported-browser commitment makes it useful. |
-| KG-15 | **Trusted Types (`require-trusted-types-for 'script'`) requires an operator `default` policy for gated script replay.** | watch | Baseline Newly Available **2026-02-24** (Chrome 83, Edge 83, Safari 26, Firefox 148). `@libreconsent/core` is deliberately policy-free (`D-069`): creating named or `default` policies breaks strict host `trusted-types` allowlists and weakens XSS protection. `iframe` embeds, placeholders, `data-cmp-*` attributes, and BLK-4 `TrustedScriptURL` pass-through work without a policy; gated script replay (`recreate()` `setAttribute("src", ...)` at `blocking.ts:136` and `execute()` `textContent = ...` at `blocking.ts:574`) throws `TypeError` (caught silently by `this.chain`, skipping remaining entries in that batch) unless the host supplies an allowlisted `default` policy. Also note `recreate()` copies non-CMP author attributes verbatim (including any author `on*` handlers). |
+| KG-15 | **Trusted Types (`require-trusted-types-for 'script'`) requires an operator `default` policy for gated script replay.** | watch | Baseline Newly Available **2026-02-24** (Chrome 83, Edge 83, Safari 26, Firefox 148). `@libreconsent/core` is deliberately policy-free (`D-069`): creating named or `default` policies breaks strict host `trusted-types` allowlists and weakens XSS protection. `iframe` embeds, placeholders, `data-cmp-*` attributes, and BLK-4 `TrustedScriptURL` pass-through work without a policy; gated script replay (`setAttribute("src", ...)` in `recreate()` and `textContent = ...` in `execute()`) throws `TypeError` (contained per gate and not reported by the library, so every gated script stays closed) unless the host supplies an allowlisted `default` policy. Also note `recreate()` copies non-CMP author attributes verbatim (including any author `on*` handlers). |
 | KG-16 | **EU Digital Omnibus (regulatory watch, not enacted law).** | watch | Proposed Nov 2025; Council position 2026-10-21 retains ePrivacy Art. 5(3), drops the Art. 88b browser-signal mandate, and contemplates narrow consent-free purposes, 1-click reject, and a 4-month re-ask wait. Still awaiting European Parliament, trilogue, and a 24-month transposition period as of 2026-12-31. No spec change until enacted law exists. |
 
 ## Non-blocking engineering backlog (KG-17, recorded 2026-12-31)
@@ -30,10 +30,15 @@ Tracked items deferred out of the M1–M6 maintenance pass so none are lost:
   - `scripts/registry-consumer-gate.mjs` bumped `"vite"` from `"7.0.0"` to `"8.4.6"` to match `pnpm-workspace.yaml`; verify live against npm when running a release gate (`node_modules/vite/bin/vite.js`, `defineConfig({ base: "./" })`, Node `>=24`).
   - **G-5** relies on code review and the `uiEn`/`uiFr` key-parity test; no automated hardcoded-prose AST guardrail exists.
   - `03_MASTER_PRODUCTION_SPEC.md:115` (`Browsers`) is an un-ID'd browser support target outside `TRACEABILITY.md`.
+  - Major bumps deferred: `typescript@7.1.2` (native Go), `tsup@9.0.0`, `size-limit@14.3.0`, and `pnpm@12.31.0`.
+- **Owner decisions:**
+  - Cut and publish the next release: npm `@libreconsent/core@1.1.1` predates the security fixes from PRs `#31` and `#35`.
+  - Enable GitHub Secret Scanning, Push Protection, and required status checks on the branch ruleset.
+  - Obtain legal-counsel review of `D-044` (see `KG-8`).
+  - Delete the stale remote branches (24 as of 2026-12-31).
 - **Core (`packages/core`):**
   - `TrustedScriptURL` instances in Chromium `1255` are non-frozen; shadowing own `toString`/`[Symbol.toPrimitive]` could bypass `gate()` (`TrustedScriptURL.prototype.toString.call(u)` avoids it).
   - 1-arg `script.setAttribute("src")` coerces to `"undefined"` instead of throwing native arity `TypeError`.
-  - A synchronous throw inside `execute()` skips remaining entries in the same `pending` batch (leaving `scheduled = true`).
   - Gated `<script>` wrapping child gated `<script>` skips the inner one. (SVG `<script>` `localName` handling in `kindOf()` and `MutationObserver` was fixed in M6 Phase 2.)
   - `config.ts:335-339` (`normalizeDefaults`) redundant `Array.isArray` double-read; `config.ts:170` (`normalizeRegions`) reads `value.length` per iteration; `config.ts:579-586` `waitForUpdate` has no upper bound.
   - `head-bootstrap.ts`: double `ownKeys` (`Reflect.ownKeys` + `for..in` inherited check), `mapping` own symbol/non-enum keys, global `Array.prototype[Symbol.iterator]` tampering.
@@ -46,11 +51,10 @@ Tracked items deferred out of the M1–M6 maintenance pass so none are lost:
   - `packages/ui/tsup.config.ts:60` warning `location.line` is 1-based relative to the CSS template body (offset by 13 header lines).
 - **Bridge (`packages/bridge`):**
   - `purposeMapping: null` silently defaults via `??` (unlike `timeoutMs: null`); non-`undefined` `timeoutMs` getter is read twice (safe).
-  - `purposeConsents?.[purpose] === true` reads inherited enumerable integer properties from a polluted `Object.prototype` (no `Object.hasOwn`).
   - Latent double `activateFallback()` path on late synchronous `addEventListener` callback.
   - Missing `/* @__PURE__ */` on `freezeMapping(...)` (only matters without `package.json`; `"sideEffects": false` drops it to `0 B`).
 - **Worker-Log (`packages/worker-log`):**
   - Broad `TypeError` catch maps any stream-read `TypeError` to `400 "Request body must be valid UTF-8."`, and `SyntaxError.message.startsWith("Content-Length ")` is used instead of a custom error class.
   - UTF-8 BOM (`0xEF 0xBB 0xBF`) is stripped by default (`ignoreBOM: false`, RFC 8259 § 8.1).
-  - *(Resolved in M6 Phase 2: `validatePayload()` and `handleGet()` now normalize UUIDv4 `consentId` values to lowercase for both rate limiting and D1 queries; existing live D1 deployments with pre-existing uppercase rows require a one-time lowercase backfill — see `packages/worker-log/README.md`.)*
+  - *(Resolved in M6 Phase 2: `validatePayload()` and `handleGet()` now normalize UUIDv4 `consentId` values to lowercase for both rate limiting and D1 queries; migration `0002_lowercase_consent_id.sql` rewrites rows stored by earlier releases — see `packages/worker-log/README.md`.)*
   - Non-`GET` methods on `/receipts/:consentId` return `404` instead of `405` + `Allow`.
