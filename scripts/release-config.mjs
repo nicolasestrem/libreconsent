@@ -63,6 +63,7 @@ export const releasePackages = [
       "dist/index.js",
       "dist/index.js.map",
       "migrations/0001_create_consent_receipts.sql",
+      "migrations/0002_lowercase_consent_id.sql",
       "wrangler.example.jsonc",
     ],
   },

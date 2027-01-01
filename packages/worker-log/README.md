@@ -58,10 +58,9 @@ limit, and its key contains no IP address.
 `Authorization: Bearer <AUDIT_BEARER_TOKEN>`. Malformed percent-encoding in
 `:consentId` (such as `%E0%A4%A`, `%`, or `%ZZ`) returns `400`, checked strictly
 after the `401` bearer-authorization check so unauthenticated callers gain no
-auth oracle. Valid UUIDv4 IDs are normalized to lowercase before querying D1, so
-existing deployments that previously stored uppercase UUIDs should run a one-time
-lowercase backfill (`UPDATE consent_receipts SET consent_id = lower(consent_id)
-WHERE consent_id != lower(consent_id)`). It returns the canonical lowercase
+auth oracle. Valid UUIDv4 IDs are normalized to lowercase before querying D1;
+see [Upgrade](#upgrade) for deployments that already hold receipts. It returns
+the canonical lowercase
 consent ID and its ascending receipt trail; an unknown valid ID has an empty
 trail. The internal numeric row ID is never returned. Every JSON response carries
 `Cache-Control: no-store`.
@@ -69,6 +68,25 @@ trail. The internal numeric row ID is never returned. Every JSON response carrie
 The example explicitly disables Workers observability. Do not enable invocation
 logging for this Worker: request URLs contain consent IDs and retrieval headers
 contain the bearer credential. D1 is the intentionally minimal audit store.
+
+## Upgrade
+
+Releases after `1.1.1` store and query consent IDs in lowercase. Receipts that an
+earlier release stored with uppercase hex digits are rewritten by
+`migrations/0002_lowercase_consent_id.sql`. Until it has run, retrieving such an
+ID returns `200` with an empty trail, exactly like an unknown ID. The core client
+only ever sends lowercase IDs, so this concerns receipts posted by other clients.
+
+Copy the new `migrations/` directory next to your configuration, deploy the new
+Worker, then apply the migration:
+
+```sh
+pnpm exec wrangler deploy --config worker-log/wrangler.jsonc
+pnpm exec wrangler d1 migrations apply DB --remote --config worker-log/wrangler.jsonc
+```
+
+Deploying first matters: the old Worker keeps storing IDs as received, so a
+migration applied before it is replaced can miss receipts written in between.
 
 ## Deploy
 

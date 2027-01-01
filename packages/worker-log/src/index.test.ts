@@ -106,6 +106,38 @@ describe("D1 migration", () => {
       ),
     ).toBe(false);
   });
+
+  test("lowercases legacy uppercase consent IDs so their trail stays reachable", async () => {
+    const legacyId = "33333333-3333-4333-8333-ABCDEFABCDEF";
+    const insert = env.DB.prepare(
+      `INSERT INTO consent_receipts
+         (consent_id, host, revision, categories, ts, action, received_at)
+       VALUES (?, 'app.example.test', ?, '{"analytics":true}',
+               '2026-07-27T10:00:00.000Z', 'consent', ?)`,
+    );
+    await env.DB.batch([
+      insert.bind(legacyId, 1, "2026-07-27T10:00:01.000Z"),
+      insert.bind(legacyId.toLowerCase(), 2, "2026-07-27T10:00:02.000Z"),
+    ]);
+
+    const migration = env.TEST_MIGRATIONS.find(
+      ({ name }) => name === "0002_lowercase_consent_id.sql",
+    );
+    expect(migration).toBeDefined();
+    for (const query of migration?.queries ?? []) {
+      await env.DB.prepare(query).run();
+    }
+
+    const response = await get(legacyId);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      receipts: Array<{ consentId: string; revision: number }>;
+    };
+    expect(body.receipts.map((item) => item.revision)).toEqual([1, 2]);
+    expect(new Set(body.receipts.map((item) => item.consentId))).toEqual(
+      new Set([legacyId.toLowerCase()]),
+    );
+  });
 });
 
 describe("POST /receipt", () => {
