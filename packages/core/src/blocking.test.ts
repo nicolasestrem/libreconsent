@@ -1023,6 +1023,35 @@ describe("embed placeholders (BLK-3)", () => {
     );
   });
 
+  test("labels placeholders in English when the default locale omits the built-in key", async () => {
+    // Dictionaries written before `blocked.label` existed must not surface the
+    // raw key to assistive technology after an upgrade.
+    document.body.innerHTML = `
+      <iframe id="video" data-cmp-src="https://example.test/embed" data-cmp-category="analytics"></iframe>
+    `;
+    const api = start(
+      baseConfig({
+        i18n: {
+          default: "de",
+          translations: {
+            de: {
+              ...dictionary,
+              "category.necessary.label": "Notwendig",
+              "category.necessary.description": "Immer aktiv",
+              "blocked.notice": "Dieser Inhalt ist blockiert.",
+              "blocked.accept": "Akzeptieren und laden",
+            },
+          },
+        },
+      }),
+    );
+    await waitForReady(api);
+
+    const placeholder = placeholderBefore("video");
+    expect(placeholder.getAttribute("aria-label")).toBe(en["blocked.label"]);
+    expect(noticeText(placeholder)).toBe("Dieser Inhalt ist blockiert.");
+  });
+
   test("restores focus to revealed iframe natively without leaving tabindex (F-13)", async () => {
     document.body.innerHTML = `
       <iframe id="video" data-cmp-src="https://example.test/embed" data-cmp-category="analytics"></iframe>
