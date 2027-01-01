@@ -74,6 +74,84 @@ test("consent executes gated scripts in document order (BLK-1)", async ({
   ]);
 });
 
+/** Adds gates ahead of the fixture's own, before the controller first scans. */
+async function prependGates(page: Page, markup: string): Promise<void> {
+  await page.addInitScript((html) => {
+    document.addEventListener("DOMContentLoaded", () => {
+      document.querySelector("main")?.insertAdjacentHTML("afterbegin", html);
+    });
+  }, markup);
+}
+
+test("gates in a removed container neither stall the page nor run after withdrawal (BLK-1)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<div id="view">
+      <script type="text/plain" data-cmp-category="analytics" src="/blocking-site/first.js"></script>
+      <script type="text/plain" data-cmp-category="analytics">window.__order.push("detached");</script>
+    </div>`,
+  );
+  await openFixture(page, "blocking-site");
+  const view = await page.evaluateHandle(() => {
+    const element = document.getElementById("view");
+    element?.remove();
+    return element;
+  });
+  await page.evaluate(acceptAll);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("async");
+  const order = await page.evaluate(executionOrder);
+
+  await page.evaluate(withdraw);
+  await view.evaluate((element) => {
+    if (element) {
+      document.body.append(element);
+    }
+  });
+  await expect(page.locator("#view script[type='text/plain']")).toHaveCount(2);
+  expect(await page.evaluate(executionOrder)).toEqual(order);
+});
+
+test("gates that never fire load or error do not stall later ones (BLK-1)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<script type="text/plain" data-cmp-category="analytics" nomodule src="/blocking-site/first.js"></script>
+    <script type="text/plain" data-cmp-category="analytics" data-cmp-type="text/template" src="/blocking-site/first.js"></script>
+    <script type="text/plain" data-cmp-category="analytics" data-cmp-type="module"></script>`,
+  );
+  await openFixture(page, "blocking-site");
+  await page.evaluate(acceptAll);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  const order = await page.evaluate(executionOrder);
+  expect(order.filter((marker) => marker !== "async")).toEqual([
+    "inline-1",
+    "src-first",
+    "inline-2",
+  ]);
+});
+
+test("an inline module refused by CSP does not stall later gates (BLK-2)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<script type="text/plain" data-cmp-category="analytics" data-cmp-type="module" nonce="wrong">window.__executed.push("refused");</script>`,
+  );
+  await openFixture(page, "csp-site");
+  await page.evaluate(acceptAll);
+
+  await expect
+    .poll(() => page.evaluate(executedScripts))
+    .toEqual(["config-nonce", "element-nonce"]);
+  expect(await page.evaluate(cspViolations)).toHaveLength(1);
+});
+
 test("iframe embeds render an i18n placeholder and load only on consent (BLK-3)", async ({
   page,
 }) => {

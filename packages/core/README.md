@@ -469,8 +469,12 @@ each `data-cmp-*` attribute.
 - A `src` script carrying `async` is inserted without being awaited. Running out
   of order is exactly what `async` asks for.
 
-A failed fetch never stalls the queue — an `error` settles the wait the same way
-a `load` does — and a gate removed from the DOM before consent is skipped.
+A failed fetch never stalls the queue: an `error` settles the wait the same way
+a `load` does. Scripts that browsers silently ignore (`nomodule`, an unrecognized
+`data-cmp-type`, an empty module) are not waited for. A gate that is no longer in
+the document when its turn comes, on its own or inside a removed container, is
+skipped, and a gate that cannot be re-created does not hold back the others. Both
+are tried again on the next consent decision.
 
 Every gate's consent is re-read immediately before it executes, not when its
 round was queued. Withdrawing consent while the queue is parked on a slow script
@@ -501,7 +505,7 @@ deliberately policy-free (no `trustedTypes.createPolicy()` call). `iframe`
 embeds, placeholders, `data-cmp-*` attributes, and BLK-4 `TrustedScriptURL`
 pass-through work without a policy. Gated script replay (`recreate()`
 `setAttribute("src", ...)` and `execute()` `textContent = ...`) throws
-`TypeError` (silently skipping remaining entries in that batch) unless the host
+`TypeError` (that gate stays closed, without a library error) unless the host
 supplies an allowlisted `default` policy. Both `data-cmp-src` and a declarative
 script's own `src` are restricted to `http:`/`https:` via `restorableSource()`,
 while non-CMP author attributes are copied verbatim.
@@ -521,7 +525,9 @@ button grants that gate's category — or its service, when `data-cmp-service` i
 present — through `setConsent`, so the embed appears, focus moves to the
 revealed element only when focus was inside that placeholder, and the decision
 persists like any other. All three keys ship in the EN and FR dictionaries, and
-a supplied value wins over the shipped one like every other translation key:
+a supplied value wins over the shipped one like every other translation key. If
+your default locale is another language and omits one of them, the English text is
+used:
 
 ```ts
 const consent = init({

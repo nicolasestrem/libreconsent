@@ -17,6 +17,10 @@ const SELECTOR = [
   "[data-cmp-placeholder][data-cmp-category]",
 ].join(",");
 
+/** JavaScript MIME types that make a browser treat a script as classic. */
+const CLASSIC_TYPE =
+  /^((text|application)\/(x-)?(java|ecma)script|text\/(javascript1\.[0-5]|jscript|livescript))$/;
+
 /**
  * Minimal self-contained placeholder styling. Themed presentation belongs to
  * the UI package; this only has to be legible without any external asset.
@@ -146,6 +150,24 @@ function recreate(
     script.nonce = nonce;
   }
   return script;
+}
+
+/**
+ * Whether inserting `script` is followed by a `load` or `error` event that later
+ * gates must wait for.
+ *
+ * Browsers silently ignore some scripts (an empty module, `nomodule`, a type
+ * they do not recognize). Waiting for one of those would block every later gate
+ * on the page, and there is nothing to keep in order.
+ */
+function settles(script: HTMLScriptElement): boolean {
+  const type = script.type.trim().toLowerCase();
+  const external = script.hasAttribute("src");
+  return type === "module"
+    ? external || script.textContent !== ""
+    : external &&
+        !script.hasAttribute("nomodule") &&
+        (type === "" || CLASSIC_TYPE.test(type));
 }
 
 /**
@@ -515,10 +537,7 @@ export class BlockingController {
     }
 
     if (pending.length > 0) {
-      // A failed round must not leave the chain rejected: that would silently
-      // drop every later grant on the page and surface as an unhandled
-      // rejection instead of a contained failure.
-      this.chain = this.chain.then(() => this.run(pending)).catch(() => {});
+      this.chain = this.chain.then(() => this.run(pending));
     }
   }
 
@@ -559,7 +578,14 @@ export class BlockingController {
         entry.scheduled = false;
         continue;
       }
-      await this.execute(entry);
+      try {
+        await this.execute(entry);
+      } catch {
+        // One gate that cannot be re-created must neither drop the rest of its
+        // round nor reject the chain, which would drop every later grant too.
+      }
+      // A gate that did not run stays eligible for a later decision.
+      entry.scheduled = entry.executed;
     }
   }
 
@@ -568,7 +594,10 @@ export class BlockingController {
       return Promise.resolve();
     }
     const original = entry.element as HTMLScriptElement;
-    if (original.parentNode === null) {
+    // Connection, not parentage: inside a detached container the replacement
+    // would never load, and would run outside consent if the container came back
+    // after a withdrawal.
+    if (!original.isConnected) {
       return Promise.resolve();
     }
     const script = recreate(original, this.config.blocking.nonce);
@@ -597,12 +626,8 @@ export class BlockingController {
     // An inline module is the one inline gate that does not run on insertion:
     // evaluation is deferred, and `load` fires once it completes. Treating it
     // as synchronous would let a following classic gate run ahead of it.
-    if (inline && script.type !== "module") {
-      insert();
-      return Promise.resolve();
-    }
-    if (original.hasAttribute("async")) {
-      // Running out of order is exactly what `async` asks for; preserve it.
+    // Running out of order is exactly what `async` asks for; preserve it.
+    if (!settles(script) || original.hasAttribute("async")) {
       insert();
       return Promise.resolve();
     }
@@ -618,6 +643,12 @@ export class BlockingController {
       };
       script.addEventListener("load", finish, { once: true });
       script.addEventListener("error", finish, { once: true });
+      // An inline module refused by the page's CSP fires neither.
+      script.addEventListener("securitypolicyviolation", (event) => {
+        if (event.disposition === "enforce") {
+          finish();
+        }
+      });
     });
     insert();
     return settled;

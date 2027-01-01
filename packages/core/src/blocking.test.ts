@@ -781,6 +781,132 @@ describe("gated script execution (BLK-1)", () => {
     expect(stillGated("kept")).toBe(false);
   });
 
+  test("skips a gate inside a detached container and keeps it eligible", async () => {
+    // The gate still has a parent here, so only its connection to the document
+    // tells that a replacement would never load, and would run outside consent
+    // if the container came back after a withdrawal.
+    document.body.innerHTML = `
+      <div id="view">
+        <script type="text/plain" data-cmp-category="analytics" id="detached" src="/detached.js"></script>
+      </div>
+      <script type="text/plain" data-cmp-category="analytics" id="kept">window.keptRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+    const view = byId("view");
+    const detached = script("detached");
+    view.remove();
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(view.firstElementChild).toBe(detached);
+    expect(stillGated("kept")).toBe(false);
+
+    api.withdraw();
+    document.body.append(view);
+    await flushChain();
+    expect(stillGated("detached")).toBe(true);
+
+    api.acceptAll();
+    await flushChain();
+    expect(stillGated("detached")).toBe(false);
+  });
+
+  test("runs the rest of a round after one gate fails, then retries that gate", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="analytics" id="doomed">window.doomedRan = true;</script>
+      <script type="text/plain" data-cmp-category="analytics" id="next">window.nextRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    const createElement = vi
+      .spyOn(document, "createElement")
+      .mockImplementationOnce(() => {
+        throw new Error("re-creation failed");
+      });
+    api.acceptAll();
+    await flushChain();
+    createElement.mockRestore();
+
+    expect(stillGated("doomed")).toBe(true);
+    expect(stillGated("next")).toBe(false);
+
+    api.withdraw();
+    api.acceptAll();
+    await flushChain();
+    expect(stillGated("doomed")).toBe(false);
+  });
+
+  test.each([
+    {
+      name: "a nomodule script",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" nomodule src="/legacy.js"></script>',
+    },
+    {
+      name: "an unrecognized data-cmp-type",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="text/template" src="/view.html"></script>',
+    },
+    {
+      name: "an empty inline module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="module"></script>',
+    },
+  ])(
+    "does not wait for $name, which never fires load or error",
+    async ({ markup }) => {
+      document.body.innerHTML = `
+        ${markup}
+        <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
+      `;
+      const api = start(baseConfig());
+      await waitForReady(api);
+
+      api.acceptAll();
+      await flushChain();
+
+      expect(stillGated("silent")).toBe(false);
+      expect(stillGated("after")).toBe(false);
+    },
+  );
+
+  test.each([
+    {
+      name: "a JavaScript MIME type",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type=" Text/JavaScript " src="/slow.js"></script>',
+    },
+    {
+      name: "an external module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="module" src="/slow.js"></script>',
+    },
+    {
+      name: "an inline module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="Module">window.slowRan = true;</script>',
+    },
+  ])("still waits for $name to load", async ({ markup }) => {
+    document.body.innerHTML = `
+      ${markup}
+      <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    api.acceptAll();
+    await flushChain();
+    expect(stillGated("slow")).toBe(false);
+    expect(stillGated("after")).toBe(true);
+
+    script("slow").dispatchEvent(new Event("load"));
+    await flushChain();
+    expect(stillGated("after")).toBe(false);
+  });
+
   test("stops an in-flight async script chain after reset()", async () => {
     document.body.innerHTML = `
       <script type="text/plain" data-cmp-category="marketing" id="s1" src="https://cdn.example/s1.js"></script>
