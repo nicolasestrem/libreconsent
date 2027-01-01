@@ -63,6 +63,24 @@ describe("workflow supply-chain guardrails", () => {
     ]);
   });
 
+  test.each([
+    "- {uses: owner/repo@main}",
+    "- { uses: owner/repo@main }",
+    '- {"uses": owner/repo@main}',
+    "- {'uses': owner/repo@main}",
+    "- {name: x,uses: owner/repo@main}",
+    '- {name: x, "uses": owner/repo@main}',
+  ])("rejects the flow-style step %s", (step) => {
+    expect(
+      validateWorkflow(
+        `jobs:\n  a:\n    steps:\n      ${step}\n`,
+        ".github/workflows/flow.yml",
+      ),
+    ).toEqual([
+      ".github/workflows/flow.yml:4: flow-style step mappings with uses are not allowed; use block YAML",
+    ]);
+  });
+
   test("rejects a checkout that does not disable credential persistence", () => {
     expect(
       validateWorkflow(

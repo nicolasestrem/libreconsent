@@ -238,7 +238,9 @@ export function validateWorkflow(source, file) {
   for (const [index, line] of strippedLines.entries()) {
     if (inBlock[index]) continue;
 
-    if (/^\s*(?:-\s*)?\{.*(?:^|[\s,{])["']?uses["']?\s*:/i.test(line)) {
+    // The separator is optional so that `{uses:` directly after the brace, which
+    // the leading `\{` already consumed, is caught like `{ uses:` is.
+    if (/^\s*(?:-\s*)?\{(?:.*[\s,{])?["']?uses["']?\s*:/i.test(line)) {
       errors.push(
         `${file}:${index + 1}: flow-style step mappings with uses are not allowed; use block YAML`,
       );
