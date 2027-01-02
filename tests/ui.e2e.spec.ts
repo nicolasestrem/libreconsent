@@ -372,6 +372,23 @@ test("the settings button reveals its label without resizing (UI-5, NFR-2)", asy
   expect(await fab.boundingBox()).toEqual(collapsed);
 });
 
+test("the settings button is fully opaque at rest (UI-3, UI-5)", async ({
+  page,
+}) => {
+  // A running transition would let a faded button pass through opacity 1.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openFixture(page);
+  await page.getByRole("button", { name: "Accept all" }).click();
+  const fab = page.getByRole("button", { name: "Cookie settings" });
+  await expect(fab).toBeVisible();
+
+  const resting = await fab.evaluate((node) => ({
+    engaged: node.matches(":hover, :focus-visible"),
+    opacity: getComputedStyle(node).opacity,
+  }));
+  expect(resting).toEqual({ engaged: false, opacity: "1" });
+});
+
 test("the settings button reveals its label on keyboard focus (UI-3, UI-5)", async ({
   page,
 }) => {

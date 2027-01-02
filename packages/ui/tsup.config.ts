@@ -28,10 +28,10 @@ const minifyStylesPlugin: NonNullable<Options["esbuildPlugins"]>[number] = {
           ],
         };
       }
-      const match = /^[\s\S]*?\bexport const styles = `([^`]*)`;\s*$/.exec(
+      const match = /^([\s\S]*?\bexport const styles = `)([^`]*)`;\s*$/.exec(
         source,
       );
-      if (!match || match[1] === undefined) {
+      if (!match || match[1] === undefined || match[2] === undefined) {
         return {
           errors: [
             {
@@ -40,7 +40,9 @@ const minifyStylesPlugin: NonNullable<Options["esbuildPlugins"]>[number] = {
           ],
         };
       }
-      const css = match[1];
+      const css = match[2];
+      // esbuild counts lines from the start of the CSS, not of the file.
+      const lineOffset = match[1].split("\n").length - 1;
       if (css.includes("${")) {
         return {
           errors: [
@@ -61,7 +63,11 @@ const minifyStylesPlugin: NonNullable<Options["esbuildPlugins"]>[number] = {
             ...warning,
             text: `CSS minification error in ${args.path}: ${warning.text}`,
             location: warning.location
-              ? { ...warning.location, file: args.path }
+              ? {
+                  ...warning.location,
+                  file: args.path,
+                  line: warning.location.line + lineOffset,
+                }
               : null,
           })),
         };

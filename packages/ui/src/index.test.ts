@@ -857,6 +857,25 @@ describe("preferences second layer (UI-2, UI-7, CORE-6)", () => {
     );
     expect(panelCookies).toEqual(["c_space", "c_underscore"]);
   });
+
+  test("opens preferences for category and service ids holding lone surrogates", async () => {
+    await render(
+      baseConfig({
+        categories: ["\ud800", "\udfff"].map((id) => ({
+          id,
+          label: "category.analytics.label",
+          description: "category.analytics.description",
+          services: [{ id: `${id} svc`, label: "service.ga.label" }],
+        })),
+      }),
+    );
+    openPreferences();
+
+    expect(preferencesDialog().querySelectorAll(".lc-service")).toHaveLength(2);
+    const ids = findAll("[id]").map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => !/\s/.test(id))).toBe(true);
+  });
 });
 
 describe("region applicability (UI-2)", () => {

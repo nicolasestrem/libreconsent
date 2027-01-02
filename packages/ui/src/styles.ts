@@ -95,7 +95,6 @@ export const styles = `
   position: fixed;
   z-index: var(--lc-z);
   padding: var(--lc-space);
-  display: flex;
 }
 .lc-banner[data-layout="bar-bottom"] {
   inset-inline: 0;
@@ -253,7 +252,7 @@ export const styles = `
   flex: none;
 }
 .lc-group, .lc-service { min-inline-size: 0; }
-.lc-group-title, .lc-service-head label, .lc-service-head span, .lc-group-desc { overflow-wrap: anywhere; }
+.lc-title, .lc-text, .lc-status, .lc-group-title, .lc-service-head label, .lc-service-head span, .lc-group-desc { overflow-wrap: anywhere; }
 .lc-group-title, .lc-service-head label { flex: 1; min-inline-size: 0; }
 .lc-group-title label, .lc-service-head label {
   display: flex;
