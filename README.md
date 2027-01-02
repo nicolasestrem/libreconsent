@@ -46,7 +46,7 @@ mixed portfolio. The reasoning is recorded in
 
 ## Install
 
-All four packages are published on npm at `1.1.1` under MIT (unreleased maintenance and security changes are tracked in [CHANGELOG.md](CHANGELOG.md) under `[Unreleased]` until the next release is cut).
+All four packages are published on npm under MIT. [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
 
 ```sh
 pnpm add @libreconsent/core @libreconsent/ui

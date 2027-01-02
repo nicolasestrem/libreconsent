@@ -11,7 +11,7 @@ pnpm add -D wrangler
 
 Part of the [libreconsent](https://github.com/nicolasestrem/libreconsent)
 monorepo. It records the receipts that
-[`@libreconsent/core`](https://github.com/nicolasestrem/libreconsent/tree/v1.1.1/packages/core#readme)
+[`@libreconsent/core`](https://github.com/nicolasestrem/libreconsent/tree/v1.2.0/packages/core#readme)
 sends when `receiptEndpoint` is configured.
 
 ## What it accepts
@@ -81,7 +81,7 @@ example disables observability, so Workers Logs does not store these entries.
 
 ## Upgrade
 
-Releases after `1.1.1` store and query consent IDs in lowercase. Receipts that an
+From `1.2.0`, consent IDs are stored and queried in lowercase. Receipts that an
 earlier release stored with uppercase hex digits are rewritten by
 `migrations/0002_lowercase_consent_id.sql`. Until it has run, retrieving such an
 ID returns `200` with an empty trail, exactly like an unknown ID. The core client

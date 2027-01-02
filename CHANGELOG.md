@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-02
+
 ### Upgrade notes
 
 - `@libreconsent/core`: `init()` now throws `INVALID_CONFIG` for three
@@ -15,6 +17,8 @@ All notable changes to this project are documented in this file.
 - `@libreconsent/core`: a script gate you author now always follows its own
   `data-cmp-category`. Before, a `blocking.blocklist` pattern that matched its URL
   moved it to the pattern's category when it was replayed.
+- `@libreconsent/core`: an inline module gate is no longer awaited, so a later
+  gate can run before it. Use an external module where the order matters.
 - `@libreconsent/bridge`: `initBridge()` now throws `TypeError` for an explicit
   `timeoutMs: null` (omit it for the `3000` default), for a `timeoutMs` above
   `2147483647`, and for an explicit `purposeMapping: null` (omit it for the
@@ -87,9 +91,9 @@ All notable changes to this project are documented in this file.
   `.nvmrc`, `upload-artifact@v7.0.2`, `claude-code-action@v1.0.298`), added job
   `timeout-minutes` and `claude.yml` `concurrency`, added
   `.github/dependabot.yml`, and updated `.github/ISSUE_TEMPLATE/bug_report.yml`
-  placeholder `1.0.0` → `1.1.1`.
+  placeholder `1.0.0` → `1.2.0`.
 - The root `package.json` (private, not published) is now `"type": "module"`.
-- `SECURITY.md` lists 1.1.x as supported, next to 1.0.x.
+- `SECURITY.md` lists 1.1.x and 1.2.x as supported, next to 1.0.x.
 - Refreshed specs, decision log (`D-058` → `superseded (by D-066)`, added
   `D-068`–`D-073`), traceability matrix (6 drifted titles fixed, `CM-1` `<br>`
   separator fixed, M2–M4 and security regression tests mapped), checklists
@@ -716,7 +720,8 @@ All notable changes to this project are documented in this file.
   consent was already granted when it was injected; such a script is never
   tracked as a gate.
 
-[Unreleased]: https://github.com/nicolasestrem/libreconsent/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/nicolasestrem/libreconsent/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/nicolasestrem/libreconsent/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/nicolasestrem/libreconsent/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nicolasestrem/libreconsent/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nicolasestrem/libreconsent/releases/tag/v1.0.0

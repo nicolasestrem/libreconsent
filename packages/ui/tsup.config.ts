@@ -92,6 +92,6 @@ export default defineConfig({
   globalName: "LibreConsentUi",
   esbuildPlugins: [minifyStylesPlugin],
   banner: {
-    js: "/*! libreconsent v1.1.1 | MIT License | SPDX-License-Identifier: MIT */",
+    js: "/*! libreconsent v1.2.0 | MIT License | SPDX-License-Identifier: MIT */",
   },
 });
