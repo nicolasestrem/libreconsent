@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 /**
@@ -21,7 +20,7 @@ const ORIGIN = "http://127.0.0.1:4173";
  * Serving it from disk keeps the flagship deterministic and CI egress-free while
  * still executing real Google code, as §11.2 requires.
  */
-const GTAG_JS = readFileSync(join(__dirname, "vendor", "gtag.js"));
+const GTAG_JS = readFileSync(new URL("./vendor/gtag.js", import.meta.url));
 
 interface ConsentControls {
   acceptAll(): void;

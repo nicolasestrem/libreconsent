@@ -2,6 +2,7 @@
   "name": "libreconsent",
   "version": "1.1.1",
   "private": true,
+  "type": "module",
   "license": "MIT",
   "author": "Nicolas Estrem",
   "packageManager": "pnpm@11.15.1",
