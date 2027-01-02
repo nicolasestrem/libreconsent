@@ -332,9 +332,6 @@ function normalizeDefaults(value: unknown): ConsentModeDefaults {
     invalid("consentMode.defaults.deniedRegions", "is required");
   }
   rejectExtraKeys(mapping, ["deniedRegions"], "consentMode.defaults");
-  if (!Array.isArray(mapping.deniedRegions)) {
-    invalid("consentMode.defaults.deniedRegions", "must be an array");
-  }
   const deniedRegions = normalizeRegions(
     mapping.deniedRegions,
     "consentMode.defaults.deniedRegions",
