@@ -60,6 +60,28 @@ function tcfData(
   };
 }
 
+/** Runs `body` while `Object.prototype` carries `pollution`, then cleans up. */
+function withPollutedPrototype<T>(
+  pollution: Record<string, unknown>,
+  body: () => T,
+): T {
+  const keys = Object.keys(pollution);
+  for (const key of keys) {
+    Object.defineProperty(Object.prototype, key, {
+      configurable: true,
+      value: pollution[key],
+      writable: true,
+    });
+  }
+  try {
+    return body();
+  } finally {
+    for (const key of keys) {
+      Reflect.deleteProperty(Object.prototype, key);
+    }
+  }
+}
+
 class FallbackStub implements BridgeFallbackApi {
   readonly reset = vi.fn();
 
@@ -174,6 +196,7 @@ describe("configuration", () => {
     [{ timeoutMs: Number.MAX_SAFE_INTEGER }, "timeoutMs"],
     [{ timeoutMs: "10" as never }, "timeoutMs"],
     [{ timeoutMs: null as never }, "timeoutMs"],
+    [{ purposeMapping: null as never }, "purposeMapping"],
     [
       {
         purposeMapping: {
@@ -230,6 +253,27 @@ describe("configuration", () => {
     expect(() => initBridge(config)).toThrow(path);
   });
 
+  test("reads each config option once so the validated value is the one used", () => {
+    vi.useFakeTimers();
+    const reads = { timeoutMs: 0, purposeMapping: 0, fallback: 0 };
+    start({
+      get timeoutMs() {
+        reads.timeoutMs += 1;
+        return 50;
+      },
+      get purposeMapping() {
+        reads.purposeMapping += 1;
+        return { analytics: { purposes: [1], match: "all" as const } };
+      },
+      get fallback() {
+        reads.fallback += 1;
+        return () => new FallbackStub();
+      },
+    });
+
+    expect(reads).toEqual({ timeoutMs: 1, purposeMapping: 1, fallback: 1 });
+  });
+
   test("normalizes equivalent configs for singleton compatibility", () => {
     vi.useFakeTimers();
     const fallback = () => new FallbackStub();
@@ -284,11 +328,16 @@ describe("configuration", () => {
         b: { purposes: [5], match: "all" },
         ä: { purposes: [6], match: "all" },
         z: { purposes: [7], match: "all" },
+        // Distinct keys that locale collation treats as equal.
+        ab: { purposes: [8], match: "all" },
+        "a\u00adb": { purposes: [9], match: "all" },
       },
     });
     const second = initBridge({
       timeoutMs: 50,
       purposeMapping: {
+        "a\u00adb": { purposes: [9], match: "all" },
+        ab: { purposes: [8], match: "all" },
         z: { purposes: [7], match: "all" },
         ä: { purposes: [6], match: "all" },
         b: { purposes: [5], match: "all" },
@@ -305,6 +354,8 @@ describe("configuration", () => {
       initBridge({
         timeoutMs: 50,
         purposeMapping: {
+          "a\u00adb": { purposes: [9], match: "all" },
+          ab: { purposes: [8], match: "all" },
           z: { purposes: [7], match: "all" },
           ä: { purposes: [6], match: "all" },
           b: { purposes: [5], match: "all" },
@@ -592,6 +643,120 @@ describe("TCF observation", () => {
       all: false,
       any: false,
       granted: true,
+    });
+  });
+
+  test.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    [
+      "gdprApplies false",
+      { gdprApplies: false },
+      { eventStatus: "tcloaded", purpose: { consents: { 1: false } } },
+    ],
+    [
+      "gdprApplies true",
+      { gdprApplies: true },
+      { eventStatus: "tcloaded", purpose: { consents: { 1: true } } },
+    ],
+    [
+      "eventStatus",
+      { eventStatus: "tcloaded" },
+      { gdprApplies: true, purpose: { consents: { 1: true } } },
+    ],
+    [
+      "purpose",
+      { purpose: { consents: { 1: true } } },
+      { eventStatus: "tcloaded", gdprApplies: true },
+    ],
+    [
+      "purpose.consents",
+      { consents: { 1: true } },
+      { eventStatus: "tcloaded", gdprApplies: true, purpose: {} },
+    ],
+  ])(
+    "never derives consent from %s inherited from a polluted Object.prototype",
+    (_name, pollution, data) => {
+      const observed = withPollutedPrototype(pollution, () => {
+        setTcfApi((_command, _version, callback) => {
+          invokeTcfCallback(callback, data as StubTcData);
+        });
+        return start({
+          purposeMapping: { analytics: { purposes: [1], match: "all" } },
+        }).getConsent();
+      });
+
+      expect(observed).toBeNull();
+    },
+  );
+
+  test("ignores a purposeMapping inherited from a polluted Object.prototype", () => {
+    const observed = withPollutedPrototype(
+      { purposeMapping: { marketing: { purposes: [1], match: "any" } } },
+      () => {
+        setTcfApi((_command, _version, callback) => {
+          invokeTcfCallback(callback, tcfData({ 1: true }));
+        });
+        return start().getConsent();
+      },
+    );
+
+    expect(observed?.categories).toEqual({
+      necessary: true,
+      analytics: false,
+      marketing: false,
+    });
+  });
+
+  test.each([
+    [
+      "match",
+      { match: "any" },
+      { purposes: [1, 2] },
+      "purposeMapping.analytics.match",
+    ],
+    [
+      "purposes",
+      { purposes: [1] },
+      { match: "all" },
+      "purposeMapping.analytics.purposes",
+    ],
+  ])(
+    "rejects a mapping entry whose %s is only inherited from a polluted Object.prototype",
+    (_name, pollution, entry, path) => {
+      const attempt = withPollutedPrototype(pollution, () => {
+        try {
+          start({ purposeMapping: { analytics: entry as never } });
+          return "accepted";
+        } catch (error) {
+          return String(error);
+        }
+      });
+
+      expect(attempt).toContain(path);
+    },
+  );
+
+  test("still reads CMP data exposed through a class prototype", () => {
+    class TcData {
+      get eventStatus() {
+        return "tcloaded";
+      }
+      get gdprApplies() {
+        return true;
+      }
+      get purpose() {
+        return { consents: { 1: true } };
+      }
+    }
+    setTcfApi((_command, _version, callback) => {
+      invokeTcfCallback(callback, new TcData());
+    });
+    const api = start({
+      purposeMapping: { analytics: { purposes: [1], match: "all" } },
+    });
+
+    expect(api.getConsent()?.categories).toEqual({
+      necessary: true,
+      analytics: true,
     });
   });
 
@@ -1414,6 +1579,115 @@ describe("fallback handoff", () => {
       "fallback",
     ]);
   });
+
+  test.each([
+    ["returns", false],
+    ["then throws", true],
+  ])(
+    "activates the fallback once when a synchronous confirmation arrives after the deadline and the CMP %s",
+    (_name, throws) => {
+      vi.useFakeTimers();
+      const startedAt = new Date("2026-07-27T00:00:00.000Z");
+      vi.setSystemTime(startedAt);
+      const external = vi.fn<TcfApi>((command, _version, callback) => {
+        if (command !== "addEventListener") {
+          return;
+        }
+        // Registration itself blocks past the deadline before confirming.
+        vi.setSystemTime(new Date(startedAt.getTime() + 11));
+        invokeTcfCallback(callback, {
+          eventStatus: "cmpuishown",
+          gdprApplies: true,
+          listenerId: 49,
+        });
+        if (throws) {
+          throw new Error("late CMP failure");
+        }
+      });
+      setTcfApi(external);
+      const fallbacks: FallbackStub[] = [];
+      const factory = vi.fn(() => {
+        const fallback = new FallbackStub();
+        fallbacks.push(fallback);
+        return fallback;
+      });
+      const api = start({ timeoutMs: 10, fallback: factory });
+      const ready = vi.fn();
+      const consent = vi.fn();
+      const change = vi.fn();
+      api.on("ready", ready);
+      api.on("consent", consent);
+      api.on("change", change);
+      vi.advanceTimersByTime(1000);
+
+      expect(external.mock.calls.map(([command]) => command)).toEqual([
+        "addEventListener",
+        "removeEventListener",
+      ]);
+      expect(factory).toHaveBeenCalledOnce();
+      expect(fallbacks[0]?.listenerCount()).toBe(3);
+
+      fallbacks[0]?.emitReady(null);
+      fallbacks[0]?.emit("consent", {
+        categories: { necessary: true, analytics: true },
+        services: {},
+      });
+      expect(ready).toHaveBeenCalledOnce();
+      expect(ready).toHaveBeenCalledWith({ source: "fallback", consent: null });
+      expect(consent).toHaveBeenCalledOnce();
+      expect(change).not.toHaveBeenCalled();
+    },
+  );
+
+  test("does not call an inherited fallback from a polluted Object.prototype", () => {
+    vi.useFakeTimers();
+    const inherited = vi.fn(() => new FallbackStub());
+    const ready = vi.fn();
+    withPollutedPrototype({ fallback: inherited }, () => {
+      const api = start({ timeoutMs: 10 });
+      api.on("ready", ready);
+      vi.advanceTimersByTime(10);
+    });
+
+    expect(inherited).not.toHaveBeenCalled();
+    expect(ready).toHaveBeenCalledWith({ source: "none", consent: null });
+  });
+
+  test.each<[string, Record<string, unknown>, unknown]>([
+    ["consent", { consent: { categories: { a: true }, services: {} } }, {}],
+    ["categories", { categories: { a: true } }, { consent: { services: {} } }],
+    [
+      "services",
+      { services: { a: true } },
+      { consent: { categories: { a: true } } },
+    ],
+  ])(
+    "ignores a fallback ready payload whose %s is only inherited from a polluted Object.prototype",
+    (_name, pollution, payload) => {
+      vi.useFakeTimers();
+      let forward: ((payload: unknown) => void) | undefined;
+      const fallback = {
+        getConsent: () => null,
+        on: (event: string, callback: (payload: unknown) => void) => {
+          if (event === "ready") {
+            forward = callback;
+          }
+          return () => {};
+        },
+        off: () => {},
+      } as unknown as BridgeFallbackApi;
+      const api = start({ timeoutMs: 10, fallback: () => fallback });
+      vi.advanceTimersByTime(10);
+
+      const observed = withPollutedPrototype(pollution, () => {
+        forward?.(payload);
+        return api.getConsent();
+      });
+
+      expect(forward).toBeDefined();
+      expect(observed).toBeNull();
+    },
+  );
 
   test("fails closed to none when the fallback factory throws", () => {
     vi.useFakeTimers();
