@@ -198,6 +198,46 @@ test("an author gate runs on its own category when the blocklist maps its URL el
   await expect(page.locator("#net")).toHaveAttribute("type", "text/plain");
 });
 
+test("a blocklisted script reused for another category's URL stays blocked (BLK-4)", async ({
+  page,
+}) => {
+  const requested: string[] = [];
+  page.on("request", (request) => {
+    requested.push(new URL(request.url()).search);
+  });
+  await page.route("**/blocking-site/", async (route) => {
+    const html = await (await route.fetch()).text();
+    const body = html.replace(
+      "i18n: {",
+      'blocking: { blocklist: [{ pattern: "?stats", category: "analytics" }, { pattern: "?ads", category: "marketing" }] },\n        i18n: {',
+    );
+    expect(body).not.toBe(html);
+    await route.fulfill({ contentType: "text/html", body });
+  });
+  await openFixture(page, "blocking-site");
+  const reused = await page.evaluateHandle(() => {
+    const script = document.createElement("script");
+    script.id = "reused";
+    script.src = "/blocking-site/first.js?stats";
+    return script;
+  });
+  await page.evaluate(grantAnalytics);
+  await reused.evaluate((script) => {
+    script.type = "text/javascript";
+    script.src = "/blocking-site/first.js?ads";
+    document.body.append(script);
+  });
+
+  // Diverted on assignment, so there is no source left to fetch.
+  await expect(page.locator("#reused")).toHaveAttribute("type", "text/plain");
+  await expect(page.locator("#reused")).not.toHaveAttribute("src");
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  expect(requested).not.toContain("?ads");
+
+  await page.evaluate(acceptAll);
+  await expect.poll(() => requested).toContain("?ads");
+});
+
 test("SVG script gates replay from href (BLK-1)", async ({ page }) => {
   await prependGates(
     page,

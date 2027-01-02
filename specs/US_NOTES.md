@@ -234,5 +234,9 @@ Feed for KG-8 (US state privacy laws are a moving target):
   MD, MN, MT, NE, NH, NJ, OR, TX), with **Louisiana** following in January 2027 and **Vermont** in
   January 2028. The individual state statutes were not checked. The **California Opt Me Out Act
   (AB 566, Civil Code § 1798.136)** became operative on **2027-01-01**; it binds browser makers,
-  not sites. 2026 enforcement actions (Disney, FedEx, Polaris) are noted strictly as engineering
+  not sites. 2026 enforcement actions
+  ([Disney](https://oag.ca.gov/news/press-releases/california-wont-let-it-go-attorney-general-bonta-announces-275-million),
+  [FedEx](https://privacy.ca.gov/2026/11/federal-express-to-change-practices-and-pay-close-to-3-million-fine-over-ccpa-privacy-violations),
+  [Polaris](https://privacy.ca.gov/2026/11/calprivacy-and-minnesota-attorney-general-collaborate-on-privacy-enforcement-against-powersports-leader-polaris);
+  announcements found 2027-01-02, read as search excerpts) are noted strictly as engineering
   context, not legal advice.
