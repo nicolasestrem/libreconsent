@@ -14,7 +14,7 @@
 
 ## Constraints
 
-- **C-1:** €0 recurring cost for an operator running libreconsent, on any number of sites. This excludes IAB TCF registration (€1,575/yr in 2026; revised 2027 structure effective 2027-01-01: €1,575/yr private CMP, €2,075/yr commercial CMP, €750/yr "own purposes based on a CMP service", +€200 per additional technical environment — per secondary corroboration of IAB Europe's 2026-12-03 comms PDF; verify directly against the official PDF before external publication) and therefore excludes building a certified CMP.
+- **C-1:** €0 recurring cost for an operator running libreconsent, on any number of sites. This excludes IAB TCF registration (€1,575/yr in 2026; since 2027-01-01: €1,575/yr private CMP, €2,075/yr commercial CMP, €750/yr "own purposes based on a CMP service", +€200 per additional technical environment — per [IAB Europe's notice of 2026-12-03](https://iabeurope.eu/wp-content/uploads/TCF_V-CMP_comms_IABeuropeIntroducesNewTCFregistrationFeeStructureFor2027_031226_IABEurope.pdf), retrieved 2027-01-02) and therefore excludes building a certified CMP.
 - **C-2:** Open source, freely forkable. This structurally excludes TCF certification (CMP-ID liability model).
 - **C-3:** Must not endanger AdSense revenue on EEA/UK/CH-audience domains → those domains use Google's own free certified CMP ("Privacy & messaging"); libreconsent takes a bridge role there.
 - **C-4:** One integration API across all domains regardless of which banner runs (bridge mode).

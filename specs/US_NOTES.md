@@ -14,7 +14,7 @@ this record will go stale; re-run it before changing US behavior.
 
 ## 2. Sources consulted
 
-Originally retrieved 2026-07-27; refreshed 2026-12-31 (live Google doc fetches + W3C/CPPA/CO AG public sources).
+Originally retrieved 2026-07-27; refreshed 2026-12-31 (live Google doc fetches + W3C/CO AG public sources). The California rows were retrieved again on 2027-01-02, as marked.
 
 | Document title | URL | What it establishes |
 |---|---|---|
@@ -24,7 +24,14 @@ Originally retrieved 2026-07-27; refreshed 2026-12-31 (live Google doc fetches +
 | Helping publishers comply with U.S. states privacy laws (Ad Manager) | https://support.google.com/admanager/answer/9561023 | Publisher-side RDP: enabled through a CMP passing IAB GPP/US Privacy strings, or per-request through publisher ad tags (see also `https://support.google.com/admanager/answer/14117049`: GPP National v2 supported since Sep 2025; accepts US National, CA, CO, CT, FL, VA; rejects GPP v1.0, CA TCF, UT, EU TCF-in-GPP; USP deprecated Jan 2024 but still read) |
 | Restricted data processing settings in Google's publisher ad tags | https://support.google.com/adsense/answer/9598414 | The publisher-side per-request RDP APIs: `googletag.pubads().setPrivacySettings({'restrictDataProcessing': true})`, `data-restrict-data-processing="1"`, and the `&rdp=1` request parameter (also note `TFUA`/`TFCD` deprecated in favor of **`TFAT`** — Tag for age treatment: `CHILD=1`, `TEEN=2`, `UNSPECIFIED=0` — out of scope) |
 | Global Privacy Control (GPC), W3C Working Draft, 24 September 2026, W3C Privacy Working Group | https://www.w3.org/TR/gpc/ | `navigator.globalPrivacyControl` as a readonly boolean; the `Sec-GPC: 1` header; per-navigation caching; WebDriver `Set Global Privacy Control` command (§ 8.1); the signal's intended legal meaning and interaction with choices made directly with the publisher (`https://www.w3.org/TR/2026/WD-gpc-20260924/`) |
-| Cal. Code Regs. tit. 11, § 7025 — Opt-Out Preference Signals | https://www.law.cornell.edu/regulations/california/11-CCR-7025 | That a conforming signal must be treated as a valid opt-out of sale/sharing, the `§ 7025(c)(6)` confirmation requirement (effective 2026-01-01), and the `§ 7025(c)(3)` conflict-override conditions |
+| Cal. Code Regs. tit. 11, § 7025 — Opt-Out Preference Signals, LII copy (retrieved 2027-01-02) | https://www.law.cornell.edu/regulations/california/11-CCR-7025 | That a conforming signal must be treated as a valid opt-out of sale/sharing, and the `§ 7025(c)(3)` conflict-override conditions. **This copy still shows the 2023 text**, in which (c)(6) says "may display"; it does not support the current (c)(6) duty |
+| Office of Administrative Law, Notice of Approval, 22 September 2025 (retrieved 2027-01-02) | https://cppa.ca.gov/regulations/pdf/ccpa_updates_cyber_risk_admt_noa.pdf | That `§§ 7025` and `7026` were amended, effective 2026-01-01 |
+| CPPA, CCPA regulations, effective 2026-10-29 (retrieved 2027-01-02) | https://cppa.ca.gov/regulations/pdf/ccpa_regs_coic.pdf | The current text of § 7025: (c)(6) "must display", and the status-display condition in (c)(3) |
+| CPPA, Proposed Text: Opt-Out Preference Signals, December 2026 (retrieved 2027-01-02) | https://cppa.ca.gov/regulations/pdf/regulations_text_oops.pdf | The amendments under consultation. Proposals, not law |
+| CPPA, Laws & Regulations page (retrieved 2027-01-02) | https://cppa.ca.gov/regulations/index.html | That the opt-out preference signal rulemaking is at the formal comment stage, 4 December 2026 to 20 January 2027, and not in effect |
+| CPPA Board, background paper for the informational session on opt-out preference signals, 6 August 2026 (retrieved 2027-01-02) | https://cppa.ca.gov/meetings/materials/20260806_07_02.pdf | The agency's summary of the conflict and display rules, and the list of other states |
+| CPPA staff memorandum, agenda item 9, 6 November 2026 (retrieved 2027-01-02) | https://cppa.ca.gov/meetings/materials/20261105_06_09.pdf | What the proposed amendments cover |
+| AB 566, California Opt Me Out Act, chapter 465 (retrieved 2027-01-02) | https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=202520260AB566 | Civil Code `§ 1798.136`: browsers must offer an opt-out preference signal; operative 2027-01-01 |
 | Universal Opt-Out and the Colorado Privacy Act (Colorado Department of Law) | https://coag.gov/opt-out/ | That GPC is the only UOOM the Department currently recognizes, and that recognition has been mandatory for in-scope controllers since 1 July 2024 |
 | _(start URL from the spec, could not be retrieved)_ | https://support.google.com/adsense/answer/9561024 | **Still returns HTTP 404 on 2026-12-31.** Spec `US-4` already points to the live Ad Manager and Google Ads URLs cited above |
 
@@ -58,7 +65,7 @@ Three findings support this:
    effect only while `ad_storage` is denied, and it redacts ad click identifiers in Google Ads
    and Floodlight network requests. Google documents it as a `gtag('set', ...)` call placed in
    the head before any configuration command — which is exactly where libreconsent already
-   emits it (`packages/core/src/head-bootstrap.ts:267`, gated on `adsDataRedaction`). The
+   emits it (`packages/core/src/head-bootstrap.ts`, gated on `adsDataRedaction`). The
    RDP parameters are separately named (`restricted_data_processing`, `restrictDataProcessing`,
    `rdp`) and belong to the ad tags, not to the consent-mode surface.
 2. Google states that it receives GPC signals directly and activates RDP for those ad requests
@@ -117,12 +124,17 @@ user decision made with this site. Because the browser re-asserts the signal on 
 navigation and the specification caches it per navigation, re-deriving per load is the
 behavior that matches the signal, not a shortcut.
 
-**California `11 CCR § 7025(c)(6)` confirmation (effective 2026-01-01):** Businesses must
-provide a means to confirm whether an OOPS (such as GPC) was processed. As of M3 (`D-068`),
-`@libreconsent/ui` surfaces `ui.optOut.gpcHonored` (`<p class="lc-status" role="status">`) in
-the opt-out dialog and `data-lc-gpc="honored"` plus the `ui.settings.gpcHonored` `aria-label`
-suffix on the persistent settings button while `state.gpcApplied === true`, with exact
-`uiEn`/`uiFr` key parity (G-5).
+**California `11 CCR § 7025(c)(6)` display duty.** The amendments to § 7025 took effect on
+2026-01-01. The regulations as compiled by the CPPA, effective 2026-10-29, read: "A business must
+display whether it has processed the consumer's opt-out preference signal as a valid request to
+opt-out of sale/sharing on its website." The regulation's example is the text "Opt-Out Request
+Honored" when a browser using the signal visits the site, and a toggle or radio button showing
+the opt-out. As of M3 (`D-068`), `@libreconsent/ui` surfaces `ui.optOut.gpcHonored`
+(`<p class="lc-status" role="status">`) in the opt-out dialog and `data-lc-gpc="honored"` plus
+the `ui.settings.gpcHonored` `aria-label` suffix on the persistent settings button while
+`state.gpcApplied === true`, with exact `uiEn`/`uiFr` key parity (G-5). The button shows no
+visible text or style for it, so a sighted visitor who never opens the dialog sees no
+confirmation. Whether that is enough is an open owner/legal question (section 9).
 
 ## 6. GPC versus a stored explicit decision
 
@@ -136,7 +148,9 @@ The regulatory reasoning is that both frameworks contemplate a person's specific
 overriding a general signal. § 7025(c)(3) provides that where an opt-out preference signal
 conflicts with a business-specific privacy setting permitting sale or sharing, the business may
 notify the consumer of the conflict, offer an opportunity to consent under § 7004, and — if the
-consumer consents — may then ignore the signal for as long as the consumer is known to it.
+consumer consents — may then ignore the signal for as long as the consumer is known to it. The
+text effective 2026-10-29 adds that the business must still display the status of that
+choice (§§ 7025(c)(6), 7026(g)).
 Colorado's rules likewise treat the browser and consumer as opted out until the consumer
 consents. The GPC specification itself anticipates this, noting that jurisdictions differ on
 when a business may override a signal, for example because it has consent, and asking
@@ -154,12 +168,21 @@ not do this, because absence of GPC produces no state change at all, only the im
 that US opt-out regions already carry. Both points are the kind of conflict handling the GPC
 specification asks publishers to disclose, so they belong in user-facing docs, not only here.
 
-**CPPA August 2026 guidance update:** CPPA's August 2026 board memo (`20260806_07_02.pdf`)
-reinforces `§§ 7025(c)(3), 7026(f)(2)`: *"where an OOPS conflicts with the consumer's
-business-specific settings regarding sale or sharing, the business must comply with the OOPS.
-The business may also let the consumer know about the conflict and provide an opportunity to
-consent ... under § 7004."* **`D-044` remains unchanged pending owner legal-counsel review**;
-CPPA Nov/Dec 2026 rulemaking (`20261105_06_09.pdf`) also covers OOPS timing/metrics.
+**CPPA August 2026 background paper:** [the paper](https://cppa.ca.gov/meetings/materials/20260806_07_02.pdf)
+for the Board's informational session of 6 August 2026 restates `§§ 7025(c)(3), 7026(b)`:
+*"In instances where an OOPS conflicts with the consumer's business-specific settings regarding
+sale or sharing, the business must comply with the OOPS. The business may also let the consumer
+know about the conflict and provide an opportunity to consent to the sale and sharing of their
+personal information as long as the method for obtaining consent complies with section 7004 and
+avoids dark patterns."* When a stored decision that allows sale or sharing wins, libreconsent
+neither applies the signal nor reports it: `gpcApplied` is not set, so nothing tells the visitor
+that a signal was present. **`D-044` remains unchanged pending owner legal-counsel review.**
+
+**Proposed rules (not in force):** CPPA staff proposed amendments on
+[6 November 2026](https://cppa.ca.gov/meetings/materials/20261105_06_09.pdf), and the formal
+comment period runs from 4 December 2026 to 20 January 2027. They would name GPC as an example,
+add an example on honoring the signal before setting cookies or trackers that sell or share
+data, and extend metrics reporting. Recheck them once adopted.
 
 ## 7. Region model
 
@@ -182,7 +205,8 @@ two ways at once: `extraHTTPHeaders` sets `Sec-GPC: 1` on requests, and an init 
 `navigator.globalPrivacyControl` as `true` before page scripts run. This exercises our detection
 and the resulting consent-mode updates, but it does not exercise a real GPC-enabled browser
 build, and it cannot exercise the specification's per-navigation caching semantics. Behavior
-with a genuine GPC browser or extension is therefore not verified in CI.
+with a genuine GPC browser or extension is therefore not verified in CI. The repository moved to
+Playwright 1.66.1 on 2027-01-02; its release notes were not checked for a GPC option.
 
 ## 9. Open questions and watch items
 
@@ -201,9 +225,14 @@ Feed for KG-8 (US state privacy laws are a moving target):
   to see a US opt-out through a string, rather than through Google's direct GPC handling, need
   something else in front of their ad tags.
 - **The § 7025(c)(3) conflict-notification question in section 6** remains open for owner
-  legal-counsel review (`D-044`), reinforced by the CPPA Aug 2026 memo.
-- **Recognized UOOM lists and state coverage change.** As of 2026-12-31, **12 states** mandate
-  OOPS/UOOM in 2026 (CA, CO, CT, DE, MD, MN, MT, NE, NH, NJ, OR, TX), **Louisiana** takes effect
-  2027-01, and **Vermont** takes effect 2028-01. **California Opt Me Out Act (AB 566, Civil Code
-  § 1798.136)** takes effect **2027-01-01** (browser-level OOPS mandates). 2026 enforcement
-  actions (Disney, FedEx, Polaris) are noted strictly as engineering context, not legal advice.
+  legal-counsel review (`D-044`), reinforced by the CPPA August 2026 background paper.
+- **Is the GPC confirmation visible enough?** It is visible text only inside the opt-out dialog
+  (section 5). Whether that meets the § 7025(c)(6) display duty is an owner decision that needs
+  legal advice; no change is made until then.
+- **Recognized UOOM lists and state coverage change.** The CPPA August 2026 background paper says
+  at least a dozen states required OOPS/UOOM recognition in 2026 and names **12** (CA, CO, CT, DE,
+  MD, MN, MT, NE, NH, NJ, OR, TX), with **Louisiana** following in January 2027 and **Vermont** in
+  January 2028. The individual state statutes were not checked. The **California Opt Me Out Act
+  (AB 566, Civil Code § 1798.136)** became operative on **2027-01-01**; it binds browser makers,
+  not sites. 2026 enforcement actions (Disney, FedEx, Polaris) are noted strictly as engineering
+  context, not legal advice.

@@ -101,7 +101,10 @@ with a stable `code` and a precise `path`, for example
 - `label`, `description`, cookie `purpose`, and optional cookie `provider`,
   `duration`, and `type` values are translation keys. Every referenced key must
   exist in the default dictionary. Secondary locales may be partial and fall
-  back to the default locale.
+  back to the default locale. This has one side effect: a `@libreconsent/ui` key
+  (`ui.*`) that you override in the default locale also replaces the shipped text
+  of the other locales. To keep a translation there, set the same key under that
+  locale too.
 - `storage` defaults to cookie/localStorage key `libreconsent`, 365 days, and
   `SameSite=Lax`. `expiresDays` must be from 1 through 395. `storage.domain`
   validates RFC 1035/1123 hostnames (optional single leading `.` for multi-label
@@ -319,12 +322,12 @@ The signal is re-read on **every page load** and the resulting state is never
 persisted, so turning GPC off takes effect immediately. An active stored
 decision takes precedence over the signal: a visitor who explicitly chose on
 your site keeps that choice until it expires or is withdrawn, at which point GPC
-is honored again. California `11 CCR § 7025(c)(6)` confirmation (effective
-2026-01-01) is surfaced by `@libreconsent/ui` when `state.gpcApplied === true`;
-12 US states mandate OOPS/UOOM in 2026 (plus LA 2027-01, VT 2028-01), and the
-California Opt Me Out Act (AB 566) takes effect 2027-01-01. The regulatory
-reasoning and the `D-044` legal-counsel review note are in
-[`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/v1.1.1/specs/US_NOTES.md).
+is honored again. While `state.gpcApplied === true`, `@libreconsent/ui` confirms
+the signal in its opt-out dialog and in the settings button's accessible name;
+it shows no text outside that dialog. California `11 CCR § 7025(c)(6)` requires
+a business to display that status, so check whether this is enough for your
+site. The state list, the sources, and the open legal questions are in
+[`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/main/specs/US_NOTES.md).
 
 ### Do Not Sell or Share
 
@@ -382,7 +385,7 @@ configurable, and an ad signal may be fixed denied, so hardcoding `marketing`
 reports the wrong value for anyone who points the ad signals elsewhere.
 
 The sources behind this are recorded with retrieval dates in
-[`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/v1.1.1/specs/US_NOTES.md).
+[`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/main/specs/US_NOTES.md).
 
 ## Blocking
 
@@ -696,10 +699,15 @@ and the element is marked `type="text/plain"` with the matching
 `data-cmp-category` — turning it into exactly the same gate the declarative
 markup produces. The element therefore has no source at all: nothing done to it
 afterwards, including resetting its `type` back to JavaScript, can make it fetch
-anything. A later grant reassembles it and runs it through the same ordered
-chain as any other gate. Grant consent first and matching scripts are left
-completely alone; withdraw it and interception resumes for scripts injected
-afterwards.
+anything. The net also sets an internal `data-cmp-net` marker, which you should
+not author: it makes the net check the URL again before the script runs. A later
+grant reassembles it and runs it through the same ordered chain as any other
+gate. Grant consent first and matching scripts are left completely alone;
+withdraw it and interception resumes for scripts injected afterwards.
+
+A category you declare always wins. A script that already carries
+`data-cmp-category` follows that category, even when a pattern maps its URL to
+another one.
 
 #### What the net does and does not cover
 
@@ -723,6 +731,8 @@ two entry points through which a URL reaches a script:
   pattern in older ad and A/B-testing tags.
 - **Dynamically injected inline scripts.** An inline script executes
   synchronously the moment it is inserted, so no interception point exists.
+- **Dynamically injected SVG scripts.** They load from `href`, which the net does
+  not watch. An SVG script authored as a gate works.
 - **Code that goes around the patched entry points**: a script that captured the
   native `src` setter before `init()` ran, `Element.prototype.setAttribute` or
   `setAttributeNS` called directly, `attributes.setNamedItem`, or injection from
@@ -856,7 +866,7 @@ Rechecked 2026-12-31:
 Consulted for the US module (US-4) on 2026-07-27 and rechecked 2026-12-31. The spec's original start URL,
 `support.google.com/adsense/answer/9561024`, still returns HTTP 404; these are the
 live replacements. Full notes are in
-[`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/v1.1.1/specs/US_NOTES.md).
+[`specs/US_NOTES.md`](https://github.com/nicolasestrem/libreconsent/blob/main/specs/US_NOTES.md).
 
 - [Helping advertisers comply with the U.S. states' privacy laws in Google Ads](https://support.google.com/google-ads/answer/9614122).
 - [Disable the collection of personalized advertising data](https://support.google.com/google-ads/answer/9606827).

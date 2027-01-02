@@ -23,15 +23,16 @@ configure and host yourself.
 
 Most "free" CMPs are freemium products shaped by certification economics.
 Publishers serving Google ads to visitors in the EEA, UK, or Switzerland must
-use a Google-certified CMP integrated with IAB TCF. Registration in that
-framework costs €1,575 a year in 2026 (€2,075/year for commercial CMPs from
-January 2027, plus per-environment fees — verify directly against IAB Europe's
-2026-12-03 PDF before external citation) with annual recertification, and
-the TC string embeds a CMP ID validated against the paid registry. IAB holds
-the registered CMP-ID owner responsible for the behavior of every deployment,
-which is structurally incompatible with software anyone may fork and
-self-host. That is why no open-source CMP holds certification, and why the
-open-source options tend to be lead generators for a hosted tier.
+use a Google-certified CMP integrated with IAB TCF. Since January 2027,
+registration in that framework costs €1,575 a year for a private CMP and €2,075
+for a commercial one, plus €200 for each additional technical environment
+([IAB Europe notice, 3 December 2026](https://iabeurope.eu/wp-content/uploads/TCF_V-CMP_comms_IABeuropeIntroducesNewTCFregistrationFeeStructureFor2027_031226_IABEurope.pdf)).
+Google adds annual recertification, and the TC string embeds a CMP ID validated
+against the paid registry. IAB holds the registered CMP-ID owner responsible for
+the behavior of every deployment, which is structurally incompatible with
+software anyone may fork and self-host. That is why no open-source CMP holds
+certification, and why the open-source options tend to be lead generators for a
+hosted tier.
 
 libreconsent does not try to be that certified banner and never will. It
 covers everything else: prior blocking, granular categories, an
@@ -183,8 +184,9 @@ The Google-specific quickstarts were rechecked on **2026-12-31** against:
 - No telemetry, phone-home request, CDN, or external asset is built into core,
   UI, or bridge.
 - Nothing is persisted before an explicit decision. US implied grant and GPC
-  state remain in memory and are recomputed on every load (with GPC-honored
-  confirmation displayed in `@libreconsent/ui` for CA `11 CCR § 7025(c)(6)`).
+  state remain in memory and are recomputed on every load. `@libreconsent/ui`
+  confirms an applied GPC signal in its opt-out dialog and in the settings
+  button's accessible name.
 - Declarative gates are the guaranteed prior-blocking path. Dynamic script
   interception is a documented best-effort safety net.
 - The bridge is fixture-tested but has **not** been validated on a real AdSense
