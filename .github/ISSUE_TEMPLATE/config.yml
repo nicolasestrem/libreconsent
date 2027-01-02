@@ -19,5 +19,5 @@ contact_links:
   - name: Contributing guide
     url: https://github.com/nicolasestrem/libreconsent/blob/main/CONTRIBUTING.md
     about: >-
-      Toolchain, the eleven CI gates, commit conventions, and the project
+      Toolchain, the twelve CI gates, commit conventions, and the project
       rules that constrain what can be accepted.

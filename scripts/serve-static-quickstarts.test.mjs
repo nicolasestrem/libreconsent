@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { createLinkedRoot, OUTSIDE_SECRET } from "./linked-root-fixture.mjs";
 
 function randomPort() {
   return 43_000 + Math.floor(Math.random() * 1_000);
@@ -104,7 +105,30 @@ describe("ordinary static quickstart server", () => {
       rmSync(sandbox, { force: true, recursive: true });
     }
   });
-  test("rejects escaping symlinks with 403 while allowing internal symlinks", async () => {
+
+  test("rejects escaping directory links with 403 while allowing internal ones", async () => {
+    const { root, cleanup } = createLinkedRoot();
+    const port = randomPort();
+    const server = await startServer(port, {
+      LIBRECONSENT_STATIC_ROOT: root,
+    });
+
+    try {
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const escaped = await fetch(`${baseUrl}/escape-link/file.txt`);
+      expect(escaped.status).toBe(403);
+      expect(await escaped.text()).not.toContain(OUTSIDE_SECRET);
+
+      const internal = await fetch(`${baseUrl}/internal-link/file.txt`);
+      expect(internal.status).toBe(200);
+      expect(await internal.text()).toBe("inside ok");
+    } finally {
+      await stopServer(server);
+      cleanup();
+    }
+  });
+
+  test("rejects escaping symlinks with 403 while allowing internal symlinks", async (context) => {
     const outer = mkdtempSync(path.join(tmpdir(), "libreconsent-static-sym-"));
     const root = path.join(outer, "root");
     const secretPath = path.join(outer, "outside-secret.txt");
@@ -112,8 +136,19 @@ describe("ordinary static quickstart server", () => {
     mkdirSync(root);
     writeFileSync(secretPath, "TOP_SECRET_OUTSIDE");
     writeFileSync(targetPath, "inside ok");
-    symlinkSync(secretPath, path.join(root, "escape-link.txt"));
-    symlinkSync(targetPath, path.join(root, "internal-link.txt"));
+    try {
+      symlinkSync(secretPath, path.join(root, "escape-link.txt"));
+      symlinkSync(targetPath, path.join(root, "internal-link.txt"));
+    } catch (error) {
+      rmSync(outer, { force: true, recursive: true });
+      // File symlinks need elevation or Developer Mode on Windows. The
+      // directory-link test above covers the same check there; on any other
+      // platform, and for any other error, this stays a failure.
+      if (process.platform === "win32" && error?.code === "EPERM") {
+        context.skip("Windows denies file symlinks without elevation");
+      }
+      throw error;
+    }
     const port = randomPort();
     const server = await startServer(port, {
       LIBRECONSENT_STATIC_ROOT: root,

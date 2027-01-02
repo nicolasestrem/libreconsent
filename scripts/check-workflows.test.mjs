@@ -350,4 +350,34 @@ describe("workflow supply-chain guardrails", () => {
   test("validates the repository workflows", () => {
     expect(validateWorkflowDirectory(repositoryRoot)).toEqual([]);
   });
+
+  test("runs every local gate plus the dependency audit in CI", () => {
+    const source = readFileSync(
+      path.join(repositoryRoot, ".github", "workflows", "ci.yml"),
+      "utf8",
+    );
+    const { scripts } = JSON.parse(
+      readFileSync(path.join(repositoryRoot, "package.json"), "utf8"),
+    );
+    const setupCommands = [
+      "pnpm install --frozen-lockfile",
+      "pnpm exec playwright install --with-deps chromium",
+    ];
+    const gateSteps = source
+      .split(/^ {6}- /m)
+      .slice(1)
+      .map((step) => ({ step, run: step.match(/^ {8}run: (.+?)\s*$/m)?.[1] }))
+      .filter(({ run }) => run !== undefined && !setupCommands.includes(run));
+
+    // The audit is CI-only because it needs the npm registry; `pnpm check`
+    // stays usable offline.
+    expect(gateSteps.map(({ run }) => run)).toEqual([
+      ...scripts.check.split(" && "),
+      "pnpm audit",
+    ]);
+    for (const { step, run } of gateSteps) {
+      expect(step, `${run} must not be conditional`).not.toMatch(/^ {8}if:/m);
+    }
+    expect(source).not.toContain("continue-on-error");
+  });
 });

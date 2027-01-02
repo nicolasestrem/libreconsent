@@ -5,15 +5,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { UsageError } from "./cli-usage.mjs";
+import { createLinkedRoot, OUTSIDE_SECRET } from "./linked-root-fixture.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
 import { quickstartAssetPaths } from "./quickstart-assets.mjs";
 import {
   assertSafeArguments,
+  consumerToolchain,
   parseRegistryConsumerArgs,
   publicRegistryArgs,
+  startStaticServer,
   validateApprovalManifest,
 } from "./registry-consumer-gate.mjs";
-import { RELEASE_VERSION, releasePackages } from "./release-config.mjs";
+import {
+  RELEASE_VERSION,
+  releasePackages,
+  repositoryRoot,
+} from "./release-config.mjs";
 import {
   candidateFingerprint,
   OUTPUT_REQUIREMENT,
@@ -103,6 +110,39 @@ describe("registry consumer gate", () => {
     expect(() => validateApprovalManifest(changedArtifact)).toThrow(
       "approval manifest candidate fingerprint is invalid or stale",
     );
+  });
+
+  test("installs the same toolchain versions the workspace pins", () => {
+    const workspace = readFileSync(
+      path.join(repositoryRoot, "pnpm-workspace.yaml"),
+      "utf8",
+    );
+    const { devDependencies } = JSON.parse(
+      readFileSync(path.join(repositoryRoot, "package.json"), "utf8"),
+    );
+    expect(consumerToolchain).toEqual({
+      typescript: devDependencies.typescript,
+      vite: workspace.match(/^ {2}"vite@[^"]*": (\S+)\s*$/m)?.[1],
+    });
+  });
+
+  test("refuses to serve a link that escapes the consumer directory", async () => {
+    const { root, cleanup } = createLinkedRoot();
+    const { baseUrl, server } = await startStaticServer(root);
+
+    try {
+      const escaped = await fetch(`${baseUrl}/escape-link/file.txt`);
+      expect(escaped.status).toBe(403);
+      expect(await escaped.text()).not.toContain(OUTSIDE_SECRET);
+
+      const internal = await fetch(`${baseUrl}/internal-link/file.txt`);
+      expect(internal.status).toBe(200);
+      expect(await internal.text()).toBe("inside ok");
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      cleanup();
+    }
   });
 });
 
