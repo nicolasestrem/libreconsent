@@ -28,7 +28,7 @@
 - **S-3:** WCAG 2.1 AA banner/modal (with WCAG 2.2 AA `2.4.11` / `2.5.8` tracked in `A11Y_CHECKLIST.md`); Reject-all as easy as Accept-all.
 - **S-4:** GPC honored automatically on US-audience domains.
 - **S-5:** Same `getConsent()`/events API works on a domain running Google Privacy & messaging (bridge).
-- **S-6:** v1.0.0 published to npm under an OSI license, with quickstarts for: basic site, GTM site, AdSense-EEA (bridge) site, US-only site *(achieved; current release line: v1.1.1)*.
+- **S-6:** v1.0.0 published to npm under an OSI license, with quickstarts for: basic site, GTM site, AdSense-EEA (bridge) site, US-only site *(achieved; current release line: v1.2.0)*.
 
 ## Explicit exclusions (intake-level)
 

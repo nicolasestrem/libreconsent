@@ -212,7 +212,7 @@ are ignored, never retried, and cannot change state, persistence, events, or UI.
 With no endpoint the feature performs no fetch at all.
 
 The optional deployment is documented in
-[`@libreconsent/worker-log`](https://github.com/nicolasestrem/libreconsent/tree/v1.1.1/packages/worker-log#readme).
+[`@libreconsent/worker-log`](https://github.com/nicolasestrem/libreconsent/tree/v1.2.0/packages/worker-log#readme).
 A receipt proves that a
 record exists; it does not prove which UI was shown historically or that the UI
 complied with every legal requirement.

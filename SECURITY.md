@@ -8,6 +8,7 @@ consequences beyond the usual, so reports are welcome and taken seriously.
 
 | Version | Supported |
 |---|---|
+| 1.2.x | Yes |
 | 1.1.x | Yes |
 | 1.0.x | Yes |
 | < 1.0.0 | No |

@@ -45,7 +45,7 @@ Every item deferred from the December 2026 maintenance pass is fixed, declined, 
 
 **Owner only**
 
-- Publish the next release: npm `@libreconsent/core@1.1.1` predates the security fixes of PRs `#31` and `#35`. Then run the live consumer gate, and deploy the new Worker before migration `0002`.
+- Publish `1.2.0` (`RELEASING.md`): npm `@libreconsent/core@1.1.1` predates the security fixes of PRs `#31`, `#35`, `#38` and `#41`. Then run the live consumer gate, and deploy the new Worker before migration `0002`.
 - Legal review of `D-044` and of where the GPC confirmation is visible (KG-8).
 - Run the manual checklists (31 accessibility and 26 security items) and the real-domain bridge test (KG-13).
 - Enable Secret Scanning, Push Protection, and required checks; delete the stale remote branches (24 as of 2026-12-31).
