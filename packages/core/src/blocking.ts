@@ -106,7 +106,8 @@ function sourceOf(original: Element): string | null {
     original.getAttribute("data-cmp-src") ??
     original.getAttribute("src") ??
     // An SVG script names its source in `href`, or in the legacy `xlink:href`.
-    (original instanceof HTMLScriptElement
+    // Told apart by property, since an element can come from another realm.
+    ("src" in original
       ? null
       : (original.getAttribute("href") ?? original.getAttribute("xlink:href")))
   );
@@ -168,18 +169,18 @@ function recreate(
  * Whether inserting `script` is followed by a `load` or `error` event that later
  * gates must wait for.
  *
- * Browsers silently ignore some scripts (an empty module, `nomodule`, a type
- * they do not recognize). Waiting for one of those would block every later gate
- * on the page, and there is nothing to keep in order.
+ * Only external scripts fire them. An inline module that runs fires neither, and
+ * browsers silently ignore others (`nomodule`, a type they do not recognize).
+ * Waiting for one of those would block every later gate on the page.
  */
 function settles(script: HTMLScriptElement): boolean {
   const type = script.type.trim().toLowerCase();
-  const external = script.hasAttribute("src");
-  return type === "module"
-    ? external || script.textContent !== ""
-    : external &&
-        !script.hasAttribute("nomodule") &&
-        (type === "" || CLASSIC_TYPE.test(type));
+  return (
+    script.hasAttribute("src") &&
+    (type === "module" ||
+      (!script.hasAttribute("nomodule") &&
+        (type === "" || CLASSIC_TYPE.test(type))))
+  );
 }
 
 /**
@@ -303,64 +304,57 @@ export class BlockingController {
         typeof url === "string"
           ? url
           : TrustedScriptURL.prototype.toString.call(url);
-      const rawCategory = script.getAttribute("data-cmp-category");
-      const existingCategory = rawCategory !== null ? rawCategory.trim() : "";
-      if (existingCategory !== "") {
-        const rawService = script.getAttribute("data-cmp-service");
-        const existingService =
-          rawService !== null && rawService.trim() !== ""
-            ? rawService.trim()
-            : null;
-        if (this.granted(existingCategory, existingService)) {
-          // The URL about to be assigned supersedes one diverted earlier.
-          script.removeAttribute("data-cmp-src");
+      const held = script.getAttribute("data-cmp-category")?.trim() || "";
+      let category = held;
+      let service = script.getAttribute("data-cmp-service")?.trim() || null;
+      if (category !== "" && this.granted(category, service)) {
+        // The URL about to be assigned supersedes one diverted earlier.
+        script.removeAttribute("data-cmp-src");
+        if (!script.hasAttribute(NET_MARK)) {
           return false;
         }
-        // Preserve existing data-cmp-category / data-cmp-service (never remap),
-        // and avoid overwriting a pre-existing data-cmp-type (e.g. module gate).
-        const currentType = script.getAttribute("type");
-        if (currentType !== "text/plain") {
-          if (
-            !script.hasAttribute("data-cmp-type") &&
-            currentType !== null &&
-            currentType.trim() !== ""
-          ) {
-            nativeSetAttribute.call(script, "data-cmp-type", currentType);
-          }
-          script.type = "text/plain";
-        }
-        nativeSetAttribute.call(script, "data-cmp-src", href);
-        if (this.scanned && script.isConnected) {
-          this.track(script);
-        }
-        return true;
+        // The net's category only vouched for the URL it matched.
+        category = "";
       }
-      const match = blocklist.find((candidate) =>
-        href.includes(candidate.pattern),
-      );
-      if (match === undefined) {
-        return false;
-      }
-      const service = match.service ?? null;
-      if (this.granted(match.category, service)) {
-        return false;
+      // A category still denied is kept as it is, never remapped.
+      if (category === "") {
+        const match = blocklist.find((candidate) =>
+          href.includes(candidate.pattern),
+        );
+        if (match === undefined) {
+          return false;
+        }
+        category = match.category;
+        service = match.service ?? null;
+        if (this.granted(category, service)) {
+          return false;
+        }
+        nativeSetAttribute.call(script, "data-cmp-category", category);
+        nativeSetAttribute.call(script, NET_MARK, "");
+        if (service !== null) {
+          nativeSetAttribute.call(script, "data-cmp-service", service);
+        } else if (held !== "") {
+          // Left by the net's earlier match.
+          script.removeAttribute("data-cmp-service");
+        }
       }
 
       // The element must end up looking exactly like a declarative gate so
       // `recreate()` can restore it. The attribute writes deliberately use the
       // captured native method rather than re-entering the patch below.
       const type = script.getAttribute("type");
-      if (type !== null && type.trim() !== "") {
+      if (
+        type !== null &&
+        type.trim() !== "" &&
+        // A script gated before already holds its real type, if it had one.
+        (held === "" ||
+          (type !== "text/plain" && !script.hasAttribute("data-cmp-type")))
+      ) {
         // Preserved so a gated module is not replayed as a classic script.
         nativeSetAttribute.call(script, "data-cmp-type", type);
       }
       script.type = "text/plain";
       nativeSetAttribute.call(script, "data-cmp-src", href);
-      nativeSetAttribute.call(script, "data-cmp-category", match.category);
-      nativeSetAttribute.call(script, NET_MARK, "");
-      if (service !== null) {
-        nativeSetAttribute.call(script, "data-cmp-service", service);
-      }
       // Only insertions are observable, and a connected element's record was
       // delivered before the diversion above — which is attribute-only, so the
       // observer will never see it. Registering here is the only way a later
@@ -495,20 +489,25 @@ export class BlockingController {
    * still able to reach the network.
    */
   private track(element: HTMLElement): GatedEntry | null {
-    const category = element.getAttribute("data-cmp-category");
-    if (category === null || category.trim() === "") {
+    const category = element.getAttribute("data-cmp-category")?.trim();
+    const service = element.getAttribute("data-cmp-service")?.trim() || null;
+    if (
+      !category ||
+      this.entries.some(
+        (existing) =>
+          existing.element === element &&
+          // The net can move a reused element to another gate.
+          existing.category === category &&
+          existing.service === service,
+      )
+    ) {
       return null;
     }
-    if (this.entries.some((existing) => existing.element === element)) {
-      return null;
-    }
-    const service = element.getAttribute("data-cmp-service");
     const entry: GatedEntry = {
       kind: kindOf(element),
       element,
-      category: category.trim(),
-      service:
-        service !== null && service.trim() !== "" ? service.trim() : null,
+      category,
+      service,
       scheduled: false,
       executed: false,
       revealed: false,
@@ -623,12 +622,13 @@ export class BlockingController {
     if (sourceOf(original) !== null && !script.hasAttribute("src")) {
       return Promise.resolve();
     }
-    const inline = !script.hasAttribute("src");
-    if (inline) {
+    if (!script.hasAttribute("src")) {
       // Only the gate's own text: `textContent` would fold in the body of a
       // nested gate and run it without the consent that gate asks for.
       script.textContent = Array.from(original.childNodes, (node) =>
-        node instanceof Text ? node.data : "",
+        // By type, not `instanceof Text`: a page can shadow that global, and
+        // the node can come from another realm. 4 is a CDATA section, in SVG.
+        node.nodeType === 3 || node.nodeType === 4 ? (node as Text).data : "",
       ).join("");
     }
 
@@ -643,19 +643,14 @@ export class BlockingController {
       entry.executed = true;
     };
 
-    // An inline module is the one inline gate that does not run on insertion:
-    // evaluation is deferred, and `load` fires once it completes. Treating it
-    // as synchronous would let a following classic gate run ahead of it.
     // Running out of order is exactly what `async` asks for; preserve it.
     if (!settles(script) || original.hasAttribute("async")) {
       insert();
       return Promise.resolve();
     }
-    if (!inline) {
-      // Script-inserted scripts are async by default. Clearing that and
-      // awaiting the fetch is what keeps a src/inline mix in document order.
-      script.async = false;
-    }
+    // Script-inserted scripts are async by default. Clearing that and awaiting
+    // the fetch is what keeps a src/inline mix in document order.
+    script.async = false;
 
     const settled = new Promise<void>((resolve) => {
       const finish = (): void => {
@@ -663,12 +658,6 @@ export class BlockingController {
       };
       script.addEventListener("load", finish, { once: true });
       script.addEventListener("error", finish, { once: true });
-      // An inline module refused by the page's CSP fires neither.
-      script.addEventListener("securitypolicyviolation", (event) => {
-        if (event.disposition === "enforce") {
-          finish();
-        }
-      });
     });
     insert();
     return settled;

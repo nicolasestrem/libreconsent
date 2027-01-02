@@ -113,8 +113,9 @@ All notable changes to this project are documented in this file.
   - Closed the remaining ways one gate could block every later gate on the page:
     a gate inside a detached container (which could also run after a withdrawal
     once the container was re-attached), and replacements that never fire `load`
-    or `error` (`nomodule`, an unrecognized `data-cmp-type`, an empty inline
-    module, an inline module refused by CSP).
+    or `error` (`nomodule`, an unrecognized `data-cmp-type`, and every inline
+    module). An inline module is therefore no longer awaited, and a later gate
+    can run before it.
   - A gate that throws while being re-created no longer drops the rest of its
     round, and stays eligible for the next decision.
   - F-05: validated `storage.domain` against RFC 1035/1123 hostnames.
@@ -139,6 +140,9 @@ All notable changes to this project are documented in this file.
     consent. It stays in the document and opens on its own.
   - SVG script gates replay from `href` or `xlink:href`, through the same
     http(s)-only check as `src`.
+  - A script element gated by the blocklist and then reused for another URL is
+    checked against the blocklist again. Before, it could run a script whose own
+    category was denied.
   - When a gated script's `src` is assigned again after the grant, the newest URL
     runs instead of the one diverted earlier.
   - The blocklist matches a `TrustedScriptURL` on its real URL, even when the

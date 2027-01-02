@@ -858,6 +858,17 @@ describe("preferences second layer (UI-2, UI-7, CORE-6)", () => {
     expect(panelCookies).toEqual(["c_space", "c_underscore"]);
   });
 
+  test("keeps generated ids unique when the page redefines escape", async () => {
+    vi.stubGlobal("escape", () => undefined);
+    await render(baseConfig());
+    openPreferences();
+    vi.unstubAllGlobals();
+
+    const ids = findAll("[id]").map((element) => element.id);
+    expect(ids.length).toBeGreaterThan(1);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   test("opens preferences for category and service ids holding lone surrogates", async () => {
     await render(
       baseConfig({

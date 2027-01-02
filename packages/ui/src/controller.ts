@@ -116,9 +116,10 @@ export class UiController {
     const prefix = `lc${instances}`;
     this.context = {
       t: (key) => translate(dictionary, key),
-      // `escape`, not `encodeURIComponent`: both are collision-free and leave
-      // no whitespace, but the latter throws on an id with a lone surrogate.
-      id: (suffix) => `${prefix}-${escape(suffix)}`,
+      // Collision-free and without whitespace. `encodeURIComponent` throws on a
+      // lone surrogate, and a page can redefine the legacy `escape` global.
+      id: (suffix) =>
+        `${prefix}-${suffix.replace(/[^\w-]/g, (c) => `.${c.charCodeAt(0).toString(16)}.`)}`,
       layout: options.layout,
     };
 

@@ -784,26 +784,21 @@ describe("gated script execution (BLK-1)", () => {
     expect(script("esm").type).toBe("module");
   });
 
-  test("awaits an inline module before opening the next gate", async () => {
+  test("runs an inline gate whose text node fails instanceof Text", async () => {
     document.body.innerHTML = `
-      <script type="text/plain" data-cmp-type="module" data-cmp-category="analytics" id="esm-inline">window.esmRan = true;</script>
-      <script type="text/plain" data-cmp-category="analytics" id="after-esm">window.afterEsmRan = true;</script>
+      <script type="text/plain" data-cmp-category="analytics" id="shadowed">window.shadowedRan = true;</script>
     `;
     const api = start(baseConfig());
     await waitForReady(api);
+    // A page global, or a node from another realm, makes instanceof unreliable.
+    vi.stubGlobal("Text", class Text {});
 
     api.acceptAll();
     await flushChain();
+    vi.unstubAllGlobals();
 
-    expect(script("esm-inline").type).toBe("module");
-    // An inline module's evaluation is deferred, so the chain has to park on
-    // its load. Treating it as synchronous would run the classic gate first.
-    expect(stillGated("after-esm")).toBe(true);
-
-    script("esm-inline").dispatchEvent(new Event("load"));
-    await flushChain();
-
-    expect(stillGated("after-esm")).toBe(false);
+    expect(stillGated("shadowed")).toBe(false);
+    expect(script("shadowed").textContent).toBe("window.shadowedRan = true;");
   });
 
   test("stops a queued gate that lost consent while the chain was parked", async () => {
@@ -957,6 +952,11 @@ describe("gated script execution (BLK-1)", () => {
       markup:
         '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="module"></script>',
     },
+    {
+      name: "an inline module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="Module">window.silentRan = true;</script>',
+    },
   ])(
     "does not wait for $name, which never fires load or error",
     async ({ markup }) => {
@@ -985,11 +985,6 @@ describe("gated script execution (BLK-1)", () => {
       name: "an external module",
       markup:
         '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="module" src="/slow.js"></script>',
-    },
-    {
-      name: "an inline module",
-      markup:
-        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="Module">window.slowRan = true;</script>',
     },
   ])("still waits for $name to load", async ({ markup }) => {
     document.body.innerHTML = `
@@ -1852,6 +1847,52 @@ describe("dynamic injection safety net (BLK-4)", () => {
     expect(stillGated("net")).toBe(true);
     expect(script("net").hasAttribute("src")).toBe(false);
   });
+
+  test.each([
+    { name: "detached", connected: false },
+    { name: "already registered", connected: true },
+  ])(
+    "re-gates a $name net gate reused for another denied category's URL",
+    async ({ connected }) => {
+      const built = netFor({
+        blocking: {
+          blocklist: [
+            { pattern: "stats.js", category: "analytics", service: "stats" },
+            { pattern: "ads.js", category: "marketing" },
+          ],
+        },
+      });
+      const reused = document.createElement("script");
+      reused.id = "reused";
+      reused.src = "/stats.js";
+      if (connected) {
+        document.body.append(reused);
+        await flushChain();
+      }
+
+      const analyticsOnly = decision({ necessary: true, analytics: true });
+      analyticsOnly.services.stats = true;
+      built.emit(analyticsOnly);
+      await flushChain();
+      const first = document.getElementById("reused");
+      first?.dispatchEvent(new Event("load"));
+      first?.remove();
+      reused.type = "text/javascript";
+      reused.src = "/ads.js";
+      document.body.append(reused);
+      await flushChain();
+
+      expect(stillGated("reused")).toBe(true);
+      expect(reused.hasAttribute("src")).toBe(false);
+      expect(reused.getAttribute("data-cmp-category")).toBe("marketing");
+      expect(reused.hasAttribute("data-cmp-service")).toBe(false);
+
+      built.emit(decision({ necessary: true, marketing: true }));
+      await flushChain();
+      expect(stillGated("reused")).toBe(false);
+      expect(script("reused").getAttribute("src")).toMatch(/\/ads\.js$/);
+    },
+  );
 
   test("replays the newest src when one is assigned after the grant", async () => {
     const built = netFor();

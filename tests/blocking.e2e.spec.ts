@@ -146,6 +146,20 @@ test("gates that never fire load or error do not stall later ones (BLK-1)", asyn
   ]);
 });
 
+test("an inline module gate runs without stalling later gates (BLK-1)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<script type="text/plain" data-cmp-category="analytics" data-cmp-type="module">window.__order.push("module");</script>`,
+  );
+  await openFixture(page, "blocking-site");
+  await page.evaluate(acceptAll);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("module");
+});
+
 test("an author gate runs on its own category when the blocklist maps its URL elsewhere (BLK-1, BLK-4)", async ({
   page,
 }) => {

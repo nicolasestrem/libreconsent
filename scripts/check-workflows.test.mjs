@@ -376,8 +376,11 @@ describe("workflow supply-chain guardrails", () => {
       "pnpm audit",
     ]);
     for (const { step, run } of gateSteps) {
-      expect(step, `${run} must not be conditional`).not.toMatch(/^ {8}if:/m);
+      expect(step, `${run} must not be conditional`).not.toMatch(
+        /^(?: {8})?if:/m,
+      );
     }
+    expect(source, "no job may be conditional").not.toMatch(/^ {4}if:/m);
     expect(source).not.toContain("continue-on-error");
   });
 });

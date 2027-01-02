@@ -464,8 +464,9 @@ they never been gated. On consent a gate is replaced in place by a real
 each `data-cmp-*` attribute.
 
 - An inline classic script runs synchronously the moment it is inserted.
-- An inline `data-cmp-type="module"` script is awaited. Module evaluation is
-  deferred even inline, so a following classic gate would otherwise run first.
+- An inline `data-cmp-type="module"` script is inserted without being awaited.
+  Browsers defer it and fire no event when it has run, so a later gate can run
+  first. Use an external module when a later gate depends on it.
 - A `src` script without `async` is awaited: its `load` or `error` has to fire
   before the next gated script is inserted. Script-inserted scripts are async by
   default, so that default is explicitly cleared to hold the order.
@@ -474,7 +475,7 @@ each `data-cmp-*` attribute.
 
 A failed fetch never stalls the queue: an `error` settles the wait the same way
 a `load` does. Scripts that browsers silently ignore (`nomodule`, an unrecognized
-`data-cmp-type`, an empty module) are not waited for. A gate that is no longer in
+`data-cmp-type`) are not waited for. A gate that is no longer in
 the document when its turn comes, on its own or inside a removed container, is
 skipped, and a gate that cannot be re-created does not hold back the others. Both
 are tried again on the next consent decision.

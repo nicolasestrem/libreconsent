@@ -27,7 +27,7 @@ Every item deferred from the December 2026 maintenance pass is fixed, declined, 
 
 **Fixed**
 
-- Core (`blocking.test.ts`, `tests/blocking.e2e.spec.ts`): a nested script gate runs only on its own consent (it used to run with the outer gate); an author's category is never replaced by a blocklist category (D-071); SVG script gates replay from `href`; a `TrustedScriptURL` is matched on its real URL; one-argument `setAttribute` throws. `normalizeDefaults()` reads `deniedRegions` once (`index.test.ts`).
+- Core (`blocking.test.ts`, `tests/blocking.e2e.spec.ts`): a nested script gate runs only on its own consent (it used to run with the outer gate); an author's category is never replaced by a blocklist category (D-071); SVG script gates replay from `href`; a `TrustedScriptURL` is matched on its real URL; one-argument `setAttribute` throws. The closing review also found that every inline module gate stalled the gates after it, and that a reused net-gated element could run under another category's consent; both are fixed. `normalizeDefaults()` reads `deniedRegions` once (`index.test.ts`).
 - UI: unbroken text wraps and scrolled banners keep their end padding (`tests/ui-hardening.e2e.spec.ts`); IDs holding a lone surrogate work (`index.test.ts`); CSS build warnings give the source line (`styles-build.test.ts`).
 - Bridge (`index.test.ts`): `purposeMapping: null` is rejected, options are read once, and the fallback is activated once.
 - Worker-log (`index.test.ts`): `405` with `Allow` (D-072); a broken body stream is no longer reported as bad UTF-8.
