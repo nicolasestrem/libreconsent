@@ -260,6 +260,22 @@ describe("dictionary building (UI-8)", () => {
       expect(dictionary["ui.title"]).toBe(uiFr["ui.title"]);
       expect(typeof dictionary.toString).not.toBe("string");
     }
+
+    // The built-in names above resolve to objects with nothing enumerable to
+    // spread, so only an inherited dictionary proves the lookups are guarded.
+    Object.defineProperty(Object.prototype, "inherited", {
+      configurable: true,
+      value: { "ui.title": "Inherited title" },
+    });
+    try {
+      for (const locale of ["inherited", "inherited-XX"]) {
+        expect(buildDictionary(config, locale)["ui.title"]).toBe(
+          uiFr["ui.title"],
+        );
+      }
+    } finally {
+      Reflect.deleteProperty(Object.prototype, "inherited");
+    }
   });
 
   test("keeps uiEn and uiFr dictionaries in exact key parity", () => {

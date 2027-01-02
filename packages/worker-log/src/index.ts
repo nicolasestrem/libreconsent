@@ -36,6 +36,41 @@ interface ReceiptRow {
   received_at: string;
 }
 
+/** An expected request-body rejection whose message is safe to return. */
+class BodyError extends Error {
+  readonly status: 400 | 413;
+
+  constructor(status: 400 | 413, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const invalidContentLength = (): BodyError =>
+  new BodyError(400, "Content-Length header is invalid.");
+const invalidJson = (): BodyError =>
+  new BodyError(400, "Request body must contain valid JSON.");
+const bodyTooLarge = (): BodyError =>
+  new BodyError(413, "Request body exceeds 16 KiB.");
+
+/**
+ * Logs a failure by fixed operation label, error type, and D1/SQLite codes.
+ * Messages and stacks are left out: a JSON parse error, for one, quotes the
+ * stored categories.
+ */
+function logFailure(operation: string, error: unknown): void {
+  const isError = error instanceof Error;
+  const message = isError ? error.message : "";
+  console.error({
+    event: "libreconsent.worker-log.failure",
+    operation,
+    error: isError ? error.name : typeof error,
+    codes: message.startsWith("D1_")
+      ? (message.match(/\b(?:D1|SQLITE)_[A-Z_]+/g) ?? [])
+      : [],
+  });
+}
+
 function jsonResponse(
   body: unknown,
   status: number,
@@ -58,6 +93,13 @@ function errorResponse(
   origin?: string,
 ): Response {
   return jsonResponse({ error: message }, status, origin);
+}
+
+function methodNotAllowed(allow: string): Response {
+  const response = errorResponse(405, "Method not allowed.");
+  // RFC 9110 § 15.5.6: a 405 response must list the supported methods.
+  response.headers.set("allow", allow);
+  return response;
 }
 
 function configuredOrigins(value: string): Set<string> {
@@ -149,18 +191,18 @@ function parseContentLength(header: string | null): number | undefined {
     // RFC 9110 § 5.6.3 OWS (SP / HTAB) only; JS trim() also strips \v/\f/\u00a0.
     const trimmed = rawPart.replace(/^[ \t]+|[ \t]+$/g, "");
     if (!/^\d+$/.test(trimmed)) {
-      throw new SyntaxError("Content-Length header is invalid.");
+      throw invalidContentLength();
     }
     // Strip leading zeros as a string so duplicate checks stay exact past MAX_SAFE_INTEGER.
     const canonical = trimmed.replace(/^0+(?=\d)/, "");
     if (normalized !== undefined && normalized !== canonical) {
-      throw new SyntaxError("Content-Length header is invalid.");
+      throw invalidContentLength();
     }
     normalized = canonical;
   }
   const value = Number(normalized);
   if (!Number.isSafeInteger(value) || value > MAX_BODY_BYTES) {
-    throw new RangeError("Request body exceeds 16 KiB.");
+    throw bodyTooLarge();
   }
   return value;
 }
@@ -170,26 +212,32 @@ async function readJsonBody(request: Request): Promise<unknown> {
     request.headers.get("content-length"),
   );
   if (!request.body) {
-    throw new SyntaxError("Missing request body.");
+    throw invalidJson();
   }
 
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(() => {
+      // The client or network broke the stream, for instance by disconnecting.
+      throw new BodyError(400, "Request body could not be read.");
+    });
     if (done) {
       break;
     }
     length += value.byteLength;
     if (length > MAX_BODY_BYTES) {
-      await reader.cancel();
-      throw new RangeError("Request body exceeds 16 KiB.");
+      await reader.cancel().catch(() => undefined);
+      throw bodyTooLarge();
     }
     chunks.push(value);
   }
   if (expectedLength !== undefined && length !== expectedLength) {
-    throw new SyntaxError("Content-Length does not match request body length.");
+    throw new BodyError(
+      400,
+      "Content-Length does not match request body length.",
+    );
   }
 
   const body = new Uint8Array(length);
@@ -198,7 +246,17 @@ async function readJsonBody(request: Request): Promise<unknown> {
     body.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(body);
+  } catch {
+    throw new BodyError(400, "Request body must be valid UTF-8.");
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw invalidJson();
+  }
 }
 
 async function handlePost(request: Request, env: Env): Promise<Response> {
@@ -219,18 +277,10 @@ async function handlePost(request: Request, env: Env): Promise<Response> {
   try {
     value = await readJsonBody(request);
   } catch (error) {
-    if (error instanceof RangeError) {
-      return errorResponse(413, "Request body exceeds 16 KiB.", origin);
+    if (error instanceof BodyError) {
+      return errorResponse(error.status, error.message, origin);
     }
-    if (error instanceof TypeError) {
-      return errorResponse(400, "Request body must be valid UTF-8.", origin);
-    }
-    const message =
-      error instanceof SyntaxError &&
-      error.message.startsWith("Content-Length ")
-        ? error.message
-        : "Request body must contain valid JSON.";
-    return errorResponse(400, message, origin);
+    throw error;
   }
   const receipt = validatePayload(value);
   if (!receipt) {
@@ -381,24 +431,35 @@ function retentionDays(value: string | undefined): number {
 }
 
 async function fetchHandler(request: Request, env: Env): Promise<Response> {
+  let operation = "routing";
   try {
     const url = new URL(request.url);
     if (url.pathname === "/receipt") {
       if (request.method === "POST") {
+        operation = "POST /receipt";
         return await handlePost(request, env);
       }
       if (request.method === "OPTIONS") {
+        operation = "OPTIONS /receipt";
         return handleOptions(request, env);
       }
-      return errorResponse(405, "Method not allowed.");
+      return methodNotAllowed("POST, OPTIONS");
     }
 
     const match = /^\/receipts\/([^/]+)$/.exec(url.pathname);
-    if (request.method === "GET" && match?.[1]) {
+    if (match?.[1]) {
+      if (request.method !== "GET") {
+        // Decided before authorization, decoding, and D1, so the answer is the
+        // same for every ID. HEAD and CORS preflight are unsupported on purpose:
+        // this is an operator endpoint, not a browser one.
+        return methodNotAllowed("GET");
+      }
+      operation = "GET /receipts/:consentId";
       return await handleGet(request, env, match[1]);
     }
     return errorResponse(404, "Not found.");
-  } catch {
+  } catch (error) {
+    logFailure(operation, error);
     return errorResponse(500, "Internal server error.");
   }
 }
@@ -407,13 +468,19 @@ async function scheduledHandler(
   controller: ScheduledController,
   env: Env,
 ): Promise<void> {
-  const cutoff = new Date(
-    controller.scheduledTime -
-      retentionDays(env.RETENTION_DAYS) * 24 * 60 * 60 * 1000,
-  ).toISOString();
-  await env.DB.prepare("DELETE FROM consent_receipts WHERE received_at < ?")
-    .bind(cutoff)
-    .run();
+  try {
+    const cutoff = new Date(
+      controller.scheduledTime -
+        retentionDays(env.RETENTION_DAYS) * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    await env.DB.prepare("DELETE FROM consent_receipts WHERE received_at < ?")
+      .bind(cutoff)
+      .run();
+  } catch (error) {
+    logFailure("scheduled purge", error);
+    // Cloudflare marks a cron run as failed only when its handler rejects.
+    throw error;
+  }
 }
 
 /**

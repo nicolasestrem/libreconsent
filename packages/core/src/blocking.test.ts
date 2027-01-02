@@ -374,7 +374,7 @@ describe("gated script execution (BLK-1)", () => {
     expect(stillGated("denied")).toBe(true);
   });
 
-  test("re-creates a diverted gate only onto an http(s) source", async () => {
+  test("leaves a gate whose data-cmp-src is not http(s) blocked without stalling later gates", async () => {
     // The diverted URL is DOM text: whatever sits in the attribute when the
     // grant lands. Restoring it must never hand a script-executing scheme
     // (`javascript:`, `data:`) to the replacement's src, so a tampered gate
@@ -398,7 +398,7 @@ describe("gated script execution (BLK-1)", () => {
     expect(stillGated("after")).toBe(false);
   });
 
-  test("re-creates a declarative gate only onto an http(s) src", async () => {
+  test("leaves a gate whose own src is not http(s) blocked without stalling later gates", async () => {
     // A gate's own `src` is DOM text exactly like `data-cmp-src`. Copying the
     // author's attributes onto the replacement must not carry a
     // script-executing scheme (`data:`) through, so the inert original stays
@@ -548,6 +548,108 @@ describe("gated script execution (BLK-1)", () => {
     expect(script("relative").getAttribute("src")).toBe("/tracker.js");
   });
 
+  test.each([
+    { name: "href", attributes: 'href="/svg.js"' },
+    { name: "xlink:href", attributes: 'xlink:href="/svg.js"' },
+    {
+      name: "href over xlink:href",
+      attributes: 'xlink:href="/old.js" href="/svg.js"',
+    },
+  ])("replays an SVG script gate from its $name", async ({ attributes }) => {
+    // SVG scripts name their source in `href`, and the replacement is an HTML
+    // script, which only reads `src`.
+    document.body.innerHTML = `
+      <svg><script type="text/plain" data-cmp-category="analytics" id="svg" ${attributes}></script></svg>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(stillGated("svg")).toBe(false);
+    expect(script("svg").getAttribute("src")).toBe("/svg.js");
+  });
+
+  test("fails closed on an SVG script gate whose href is not http(s)", async () => {
+    document.body.innerHTML = `
+      <svg><script type="text/plain" data-cmp-category="analytics" id="svg" href="data:text/javascript,1"></script></svg>
+      <script type="text/plain" data-cmp-category="analytics" id="after">window.afterRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(stillGated("svg")).toBe(true);
+    expect(stillGated("after")).toBe(false);
+  });
+
+  test("ignores a stray href on an HTML script gate", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="analytics" id="inline" href="/not-a-source.js">window.inlineRan = true;</script>
+    `;
+    const api = start(baseConfig());
+    await waitForReady(api);
+
+    api.acceptAll();
+    await flushChain();
+
+    expect(script("inline").hasAttribute("src")).toBe(false);
+    expect(script("inline").textContent).toBe("window.inlineRan = true;");
+  });
+
+  test.each([
+    { name: "an inline gate", attributes: {} },
+    { name: "an empty module gate", attributes: { "data-cmp-type": "module" } },
+  ])(
+    "replays a gate nested in $name under its own category only",
+    async ({ attributes }) => {
+      const gate = (id: string, category: string): HTMLScriptElement => {
+        const element = document.createElement("script");
+        element.id = id;
+        element.type = "text/plain";
+        element.setAttribute("data-cmp-category", category);
+        return element;
+      };
+      const outer = gate("outer", "analytics");
+      for (const [name, value] of Object.entries(attributes)) {
+        outer.setAttribute(name, value);
+      }
+      const inline = Object.keys(attributes).length === 0;
+      if (inline) {
+        outer.append("window.outerRan = true;");
+      }
+      const inner = gate("inner", "marketing");
+      inner.textContent = "window.innerRan = true;";
+      outer.append(inner);
+      document.body.append(outer);
+      const built = harness();
+      controllerFor(built, vi.fn());
+
+      built.emit(decision({ necessary: true, analytics: true }));
+      await flushChain();
+
+      // `textContent` would have folded the marketing body into the analytics
+      // replacement, running it without its own consent.
+      expect(stillGated("outer")).toBe(false);
+      expect(script("outer").text).toBe(
+        inline ? "window.outerRan = true;" : "",
+      );
+      expect(byId("inner")).toBe(inner);
+      expect(stillGated("inner")).toBe(true);
+
+      built.emit(
+        decision({ necessary: true, analytics: true, marketing: true }),
+      );
+      await flushChain();
+
+      expect(stillGated("inner")).toBe(false);
+      expect(script("inner").text).toBe("window.innerRan = true;");
+    },
+  );
+
   test("holds document order across an inline, src, inline sequence", async () => {
     document.body.innerHTML = `
       <script type="text/plain" data-cmp-category="analytics" id="first">window.firstRan = true;</script>
@@ -682,26 +784,21 @@ describe("gated script execution (BLK-1)", () => {
     expect(script("esm").type).toBe("module");
   });
 
-  test("awaits an inline module before opening the next gate", async () => {
+  test("runs an inline gate whose text node fails instanceof Text", async () => {
     document.body.innerHTML = `
-      <script type="text/plain" data-cmp-type="module" data-cmp-category="analytics" id="esm-inline">window.esmRan = true;</script>
-      <script type="text/plain" data-cmp-category="analytics" id="after-esm">window.afterEsmRan = true;</script>
+      <script type="text/plain" data-cmp-category="analytics" id="shadowed">window.shadowedRan = true;</script>
     `;
     const api = start(baseConfig());
     await waitForReady(api);
+    // A page global, or a node from another realm, makes instanceof unreliable.
+    vi.stubGlobal("Text", class Text {});
 
     api.acceptAll();
     await flushChain();
+    vi.unstubAllGlobals();
 
-    expect(script("esm-inline").type).toBe("module");
-    // An inline module's evaluation is deferred, so the chain has to park on
-    // its load. Treating it as synchronous would run the classic gate first.
-    expect(stillGated("after-esm")).toBe(true);
-
-    script("esm-inline").dispatchEvent(new Event("load"));
-    await flushChain();
-
-    expect(stillGated("after-esm")).toBe(false);
+    expect(stillGated("shadowed")).toBe(false);
+    expect(script("shadowed").textContent).toBe("window.shadowedRan = true;");
   });
 
   test("stops a queued gate that lost consent while the chain was parked", async () => {
@@ -855,6 +952,11 @@ describe("gated script execution (BLK-1)", () => {
       markup:
         '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="module"></script>',
     },
+    {
+      name: "an inline module",
+      markup:
+        '<script type="text/plain" data-cmp-category="analytics" id="silent" data-cmp-type="Module">window.silentRan = true;</script>',
+    },
   ])(
     "does not wait for $name, which never fires load or error",
     async ({ markup }) => {
@@ -883,11 +985,6 @@ describe("gated script execution (BLK-1)", () => {
       name: "an external module",
       markup:
         '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="module" src="/slow.js"></script>',
-    },
-    {
-      name: "an inline module",
-      markup:
-        '<script type="text/plain" data-cmp-category="analytics" id="slow" data-cmp-type="Module">window.slowRan = true;</script>',
     },
   ])("still waits for $name to load", async ({ markup }) => {
     document.body.innerHTML = `
@@ -1423,6 +1520,30 @@ describe("dynamic injection safety net (BLK-4)", () => {
     return built;
   }
 
+  /**
+   * Stands in for the Trusted Types API, which jsdom lacks. As in a browser,
+   * instances are extensible and the brand check ignores own properties.
+   */
+  function stubTrustedTypes(): { trusted: (url: string) => object } {
+    class TrustedScriptURL {
+      readonly #url: string;
+      constructor(url: string) {
+        this.#url = url;
+      }
+      toString(): string {
+        return this.#url;
+      }
+      static isScriptURL(value: unknown): boolean {
+        return typeof value === "object" && value !== null && #url in value;
+      }
+    }
+    vi.stubGlobal("TrustedScriptURL", TrustedScriptURL);
+    vi.stubGlobal("trustedTypes", {
+      isScriptURL: TrustedScriptURL.isScriptURL,
+    });
+    return { trusted: (url) => new TrustedScriptURL(url) };
+  }
+
   test("marks a matching script inert before it can be fetched", () => {
     netFor();
 
@@ -1535,6 +1656,26 @@ describe("dynamic injection safety net (BLK-4)", () => {
     expect(script("vendor").getAttribute("src")).toBe("/vendor.js");
   });
 
+  test("registers a gate injected inside another gate", async () => {
+    const built = netFor();
+    const outer = inject("/vendor.js", { id: "outer" });
+    const inner = document.createElement("script");
+    inner.id = "inner";
+    inner.type = "text/plain";
+    inner.setAttribute("data-cmp-category", "marketing");
+    inner.textContent = "window.innerRan = true;";
+    outer.appendChild(inner);
+    document.body.appendChild(outer);
+    await flushChain();
+
+    built.emit(decision({ necessary: true, marketing: true }));
+    await flushChain();
+
+    // The outer gate stays closed, so only the observer can have found this.
+    expect(stillGated("outer")).toBe(true);
+    expect(stillGated("inner")).toBe(false);
+  });
+
   test("registers a gate injected inside a container element", async () => {
     const built = netFor();
     const container = document.createElement("div");
@@ -1605,7 +1746,7 @@ describe("dynamic injection safety net (BLK-4)", () => {
     expect(stillGated("vendor")).toBe(true);
   });
 
-  test("leaves a script that already declares a category untouched", async () => {
+  test("diverts a reassigned src under the author's own category, never the blocklist's", async () => {
     const built = netFor();
     const declared = document.createElement("script");
     declared.id = "declared";
@@ -1631,6 +1772,207 @@ describe("dynamic injection safety net (BLK-4)", () => {
 
     expect(stillGated("declared")).toBe(false);
     expect(script("declared").getAttribute("src")).toBe("/vendor.js");
+  });
+
+  test.each([
+    {
+      name: "src",
+      markup:
+        '<script type="text/plain" data-cmp-category="marketing" id="author" src="/vendor.js"></script>',
+    },
+    {
+      name: "data-cmp-src",
+      markup:
+        '<script type="text/plain" data-cmp-category="marketing" id="author" data-cmp-src="/vendor.js"></script>',
+    },
+    {
+      name: "service",
+      markup:
+        '<script type="text/plain" data-cmp-category="marketing" data-cmp-service="ads" id="author" src="/vendor.js"></script>',
+    },
+  ])(
+    "replays an author gate by $name on its own grant when the blocklist maps its URL elsewhere",
+    async ({ markup }) => {
+      document.body.innerHTML = markup;
+      const built = netFor();
+      const granted = decision({
+        necessary: true,
+        analytics: false,
+        marketing: true,
+      });
+
+      built.emit({ ...granted, services: { ads: true } });
+      await flushChain();
+
+      // Going back through the patched setter would match `vendor.js` and
+      // divert the replacement under `analytics`, silently losing the script.
+      expect(stillGated("author")).toBe(false);
+      expect(script("author").getAttribute("src")).toBe("/vendor.js");
+      expect(script("author").hasAttribute("data-cmp-category")).toBe(false);
+    },
+  );
+
+  test("re-checks the blocklist when a net gate is reassigned to another category's URL", async () => {
+    const built = netFor({
+      blocking: {
+        blocklist: [...blocklist, { pattern: "ads.js", category: "marketing" }],
+      },
+    });
+    // The category on this gate came from the net, not from an author, so it
+    // vouches only for the URL it was matched against.
+    const injected = inject("/vendor.js", { id: "net" });
+    document.body.appendChild(injected);
+    await flushChain();
+    injected.src = "/ads.js";
+
+    built.emit(decision({ necessary: true, analytics: true }));
+    await flushChain();
+
+    expect(stillGated("net")).toBe(true);
+    expect(script("net").hasAttribute("src")).toBe(false);
+
+    built.emit(decision({ necessary: true, analytics: true, marketing: true }));
+    await flushChain();
+
+    expect(stillGated("net")).toBe(false);
+    expect(script("net").getAttribute("src")).toBe("/ads.js");
+  });
+
+  test("keeps a blocklist-only script blocked while only another category is granted", async () => {
+    const built = netFor();
+    built.emit(decision({ necessary: true, marketing: true }));
+    document.body.appendChild(inject("/vendor.js", { id: "net" }));
+    await flushChain();
+
+    expect(stillGated("net")).toBe(true);
+    expect(script("net").hasAttribute("src")).toBe(false);
+  });
+
+  test.each([
+    { name: "detached", connected: false },
+    { name: "already registered", connected: true },
+  ])(
+    "re-gates a $name net gate reused for another denied category's URL",
+    async ({ connected }) => {
+      const built = netFor({
+        blocking: {
+          blocklist: [
+            { pattern: "stats.js", category: "analytics", service: "stats" },
+            { pattern: "ads.js", category: "marketing" },
+          ],
+        },
+      });
+      const reused = document.createElement("script");
+      reused.id = "reused";
+      reused.src = "/stats.js";
+      if (connected) {
+        document.body.append(reused);
+        await flushChain();
+      }
+
+      const analyticsOnly = decision({ necessary: true, analytics: true });
+      analyticsOnly.services.stats = true;
+      built.emit(analyticsOnly);
+      await flushChain();
+      const first = document.getElementById("reused");
+      first?.dispatchEvent(new Event("load"));
+      first?.remove();
+      reused.type = "text/javascript";
+      reused.src = "/ads.js";
+      document.body.append(reused);
+      await flushChain();
+
+      expect(stillGated("reused")).toBe(true);
+      expect(reused.hasAttribute("src")).toBe(false);
+      expect(reused.getAttribute("data-cmp-category")).toBe("marketing");
+      expect(reused.hasAttribute("data-cmp-service")).toBe(false);
+
+      built.emit(decision({ necessary: true, marketing: true }));
+      await flushChain();
+      expect(stillGated("reused")).toBe(false);
+      expect(script("reused").getAttribute("src")).toMatch(/\/ads\.js$/);
+    },
+  );
+
+  test("moves a queued net gate to its new category instead of registering it twice", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="analytics" id="slow" src="/slow.js"></script>
+    `;
+    const built = harness({
+      blocking: {
+        blocklist: [
+          { pattern: "stats.js", category: "analytics" },
+          { pattern: "ads.js", category: "marketing" },
+        ],
+        reloadOnWithdraw: true,
+      },
+    });
+    const reload = vi.fn();
+    controllerFor(built, reload);
+    const queued = inject("/stats.js", { id: "queued" });
+    document.body.append(queued);
+    await flushChain();
+    built.emit(decision({ necessary: true, analytics: true }));
+    await flushChain();
+    queued.src = "/ads.js";
+
+    const both = decision({
+      necessary: true,
+      analytics: true,
+      marketing: true,
+    });
+    built.emit(both);
+    script("slow").dispatchEvent(new Event("load"));
+    await flushChain();
+    const ran = script("queued");
+    expect(ran.getAttribute("src")).toBe("/ads.js");
+    ran.dispatchEvent(new Event("load"));
+
+    // Appending the spent original again must not run the script twice.
+    document.body.append(queued);
+    built.emit(both);
+    await flushChain();
+    expect(queued.isConnected).toBe(true);
+
+    // The script ran under marketing, so losing marketing must reload.
+    expect(reload).not.toHaveBeenCalled();
+    built.emit(decision({ necessary: true, analytics: true }));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  test("replays the newest src when one is assigned after the grant", async () => {
+    const built = netFor();
+    const gate = document.createElement("script");
+    gate.id = "gate";
+    gate.type = "text/plain";
+    gate.setAttribute("data-cmp-category", "marketing");
+    gate.src = "/old.js";
+    expect(gate.getAttribute("data-cmp-src")).toBe("/old.js");
+
+    built.emit(decision({ necessary: true, marketing: true }));
+    gate.src = "/new.js";
+    document.body.appendChild(gate);
+    await flushChain();
+
+    expect(stillGated("gate")).toBe(false);
+    expect(script("gate").getAttribute("src")).toBe("/new.js");
+  });
+
+  test("throws the native TypeError when setAttribute is called with one argument", () => {
+    netFor();
+    const element = document.createElement("script");
+
+    for (const name of ["src", "async"]) {
+      let caught: unknown;
+      try {
+        (element.setAttribute as (name: string) => void)(name);
+      } catch (error) {
+        caught = error;
+      }
+      // Matched by name: jsdom throws its own realm's TypeError.
+      expect(caught).toMatchObject({ name: "TypeError" });
+      expect(element.hasAttribute(name)).toBe(false);
+    }
   });
 
   test("fails closed on dynamic gate() with javascript: URL without stalling trailing gates (F-01)", async () => {
@@ -1783,21 +2125,16 @@ describe("dynamic injection safety net (BLK-4)", () => {
   });
 
   test("preserves TrustedScriptURL identity on pass-through (F-07)", () => {
-    const trustedUrl = { toString: () => "/safe.js" };
-    const grantedUrl = { toString: () => "/vendor.js" };
-    const isScriptURL = vi.fn(
-      (candidate: unknown) =>
-        candidate === trustedUrl || candidate === grantedUrl,
-    );
-    const previous = (globalThis as { trustedTypes?: unknown }).trustedTypes;
-    (globalThis as { trustedTypes?: unknown }).trustedTypes = { isScriptURL };
+    const { trusted } = stubTrustedTypes();
+    const trustedUrl = trusted("/safe.js");
+    const grantedUrl = trusted("/vendor.js");
 
     const nativeDescriptor = Object.getOwnPropertyDescriptor(
       HTMLScriptElement.prototype,
       "src",
     );
     const receivedSet: unknown[] = [];
-    const receivedAttr: unknown[] = [];
+    const receivedAttr: [string, unknown][] = [];
     const spySet = vi.spyOn(HTMLScriptElement.prototype, "src", "set");
     const origSetAttribute = Element.prototype.setAttribute;
     const spyAttr = vi
@@ -1820,16 +2157,21 @@ describe("dynamic injection safety net (BLK-4)", () => {
 
     try {
       const built = netFor();
+      // Proves the net is really installed, so the identity checks below are
+      // about what it forwards rather than about the native setter.
+      const denied = document.createElement("script");
+      denied.src = grantedUrl as unknown as string;
+      expect(denied.getAttribute("data-cmp-src")).toBe("/vendor.js");
+      expect(receivedSet).toEqual([]);
+
       const unmatched = document.createElement("script");
       unmatched.src = trustedUrl as unknown as string;
       expect(receivedSet[receivedSet.length - 1]).toBe(trustedUrl);
 
       const unmatchedAttr = document.createElement("script");
       unmatchedAttr.setAttribute("src", trustedUrl as unknown as string);
-      expect(receivedAttr[receivedAttr.length - 1]).toEqual([
-        "src",
-        trustedUrl,
-      ]);
+      expect(receivedAttr[receivedAttr.length - 1]?.[0]).toBe("src");
+      expect(receivedAttr[receivedAttr.length - 1]?.[1]).toBe(trustedUrl);
 
       built.emit(decision({ necessary: true, analytics: true }));
       const granted = document.createElement("script");
@@ -1838,13 +2180,25 @@ describe("dynamic injection safety net (BLK-4)", () => {
     } finally {
       spySet.mockRestore();
       spyAttr.mockRestore();
-      if (previous === undefined) {
-        delete (globalThis as { trustedTypes?: unknown }).trustedTypes;
-      } else {
-        (globalThis as { trustedTypes?: unknown }).trustedTypes = previous;
-      }
     }
   });
+
+  test.each(["toString", Symbol.toPrimitive])(
+    "matches a TrustedScriptURL on its real URL when it shadows %s",
+    (key) => {
+      const { trusted } = stubTrustedTypes();
+      const shadowed = Object.assign(trusted("/vendor.js"), {
+        [key]: () => "/safe.js",
+      });
+      netFor();
+
+      const injected = inject(shadowed as unknown as string);
+
+      // The browser fetches the trusted value, not what coercion reports.
+      expect(injected.hasAttribute("src")).toBe(false);
+      expect(injected.getAttribute("data-cmp-src")).toBe("/vendor.js");
+    },
+  );
 
   test("fast-paths MutationObserver for leaves, direct script gates, nested gates, and SVG scripts (F-17)", async () => {
     const built = netFor();

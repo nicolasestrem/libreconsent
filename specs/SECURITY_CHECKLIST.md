@@ -15,8 +15,9 @@ budgets" for NFR-1, "E2E tests" for the CSP and network-silence fixtures):
   `importScripts` in those sources except the single LOG-4 `fetch` in
   `packages/core/src/receipt.ts`; without `receiptEndpoint` the library
   originates no network request (NFR-2, NFR-3).
-- No `__tcfapi` assignment anywhere; read-only consumption in `bridge` is the one
-  permitted exception (G-1).
+- No `__tcfapi` assignment in those sources; read-only consumption in `bridge` is
+  the one permitted exception (G-1). The scan matches literal source text, so a
+  computed or aliased name needs review.
 - `core`, `ui` and `bridge` declare no third-party runtime dependencies and no
   install scripts; UI's exact `@libreconsent/core ^1.0.0` peer is the sole
   first-party package relationship (G-2, supply chain).
@@ -30,7 +31,9 @@ expanded G-1 provider/emission patterns), `pnpm audit` (`0` advisories across
 all severities after M1 overrides), `tests/blocking.e2e.spec.ts` (`style-src 'self'`),
 M2 `restorableSource()` + F-05 + F-07 + F-18 + F-20, M3 `modal.ts` `__proto__` + F-04,
 and M4 F-06 + F-25 + `["no_nodejs_compat","no_nodejs_compat_v2"]` live `workerd`
-verification pass in automation. Manual `dist/` spot-checks, lockfile diff review,
+verification pass in automation. (The flag check was not in the repository on that
+date; since 2027-01-02 the worker-log test suite runs it on the Worker source, and
+CI runs `pnpm audit`.) Manual `dist/` spot-checks, lockfile diff review,
 and external GitHub secret/ruleset checks remain manual unchecked items below.
 
 ## Workflow automation
@@ -69,8 +72,9 @@ and external GitHub secret/ruleset checks remain manual unchecked items below.
 - [ ] Built `dist/` artifacts spot-checked after `pnpm build` for anything the
       source scan cannot see (the scan reads source because CI tests run before
       the build).
-- [ ] No debugging residue: no `console.*`, no `debugger`, no commented-out
-      credentials or endpoints.
+- [ ] No debugging residue: no `console.*` except the worker-log `logFailure()`
+      call, which records only an operation label, error type, and D1 codes; no
+      `debugger`, no commented-out credentials or endpoints.
 
 ## Content Security Policy (BLK-2, NFR-4)
 
@@ -78,8 +82,8 @@ and external GitHub secret/ruleset checks remain manual unchecked items below.
       events under `style-src 'self'` with `@libreconsent/ui` mounted
       (`tests/blocking.e2e.spec.ts`), and its policy has not been loosened to
       make a test pass. Iframe and generic placeholder `style.cssText` strict-CSP
-      coverage is in `examples/csp-site/index.html` and
-      `tests/blocking.e2e.spec.ts:161-242`.
+      coverage is in `examples/csp-site/index.html` and the two
+      "satisfies strict style-src CSP" tests of `tests/blocking.e2e.spec.ts`.
 - [ ] Re-created scripts carry a nonce from the element first, then
       `blocking.nonce`; a per-element nonce always wins.
 - [ ] The UI needs no `'unsafe-inline'` for `style-src`: styles are adopted

@@ -154,7 +154,7 @@ export interface BridgeApi {
 interface NormalizedBridgeConfig {
   timeoutMs: number;
   purposeMapping: Readonly<Record<string, PurposeMapping>>;
-  fallback?: () => BridgeFallbackApi;
+  fallback: (() => BridgeFallbackApi) | undefined;
 }
 
 interface TcfData {
@@ -207,12 +207,42 @@ function invalid(path: string, detail: string): never {
   throw new TypeError(`Invalid bridge config at ${path}: ${detail}`);
 }
 
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return Reflect.apply(Object.prototype.hasOwnProperty, record, [
+    key,
+  ]) as boolean;
+}
+
+/**
+ * Reads a property while ignoring any value planted on `Object.prototype`.
+ *
+ * Omitted optional fields must read as absent, never as a polluted grant.
+ * Values exposed through a genuine class prototype stay readable.
+ */
+function readField<T extends object, K extends keyof T>(
+  record: T,
+  key: K,
+): T[K] | undefined {
+  return hasOwn(record, key) || !hasOwn(Object.prototype, key)
+    ? record[key]
+    : undefined;
+}
+
 function normalizeConfig(config: BridgeConfig): NormalizedBridgeConfig {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
     invalid("config", "expected an object");
   }
 
-  const timeoutMs = config.timeoutMs === undefined ? 3000 : config.timeoutMs;
+  // Each option is read once, and only `undefined` selects its default.
+  const {
+    timeoutMs = 3000,
+    purposeMapping = DEFAULT_PURPOSE_MAPPING,
+    fallback,
+  } = {
+    timeoutMs: readField(config, "timeoutMs"),
+    purposeMapping: readField(config, "purposeMapping"),
+    fallback: readField(config, "fallback"),
+  };
   if (
     !Number.isInteger(timeoutMs) ||
     timeoutMs <= 0 ||
@@ -220,17 +250,20 @@ function normalizeConfig(config: BridgeConfig): NormalizedBridgeConfig {
   ) {
     invalid("timeoutMs", `expected an integer from 1 to ${MAX_TIMEOUT_MS}`);
   }
-  if (config.fallback !== undefined && typeof config.fallback !== "function") {
+  if (fallback !== undefined && typeof fallback !== "function") {
     invalid("fallback", "expected a function");
   }
 
-  const source = config.purposeMapping ?? DEFAULT_PURPOSE_MAPPING;
-  if (!source || typeof source !== "object" || Array.isArray(source)) {
+  if (
+    !purposeMapping ||
+    typeof purposeMapping !== "object" ||
+    Array.isArray(purposeMapping)
+  ) {
     invalid("purposeMapping", "expected an object");
   }
 
   const normalized: Record<string, PurposeMapping> = Object.create(null);
-  for (const [rawId, value] of Object.entries(source)) {
+  for (const [rawId, value] of Object.entries(purposeMapping)) {
     const id = rawId.trim();
     if (!id) {
       invalid("purposeMapping", "category IDs must not be empty");
@@ -247,17 +280,19 @@ function normalizeConfig(config: BridgeConfig): NormalizedBridgeConfig {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       invalid(`purposeMapping.${id}`, "expected an object");
     }
-    if (value.match !== "all" && value.match !== "any") {
+    const match = readField(value, "match");
+    if (match !== "all" && match !== "any") {
       invalid(`purposeMapping.${id}.match`, 'expected "all" or "any"');
     }
-    if (!Array.isArray(value.purposes) || value.purposes.length === 0) {
+    const suppliedPurposes = readField(value, "purposes");
+    if (!Array.isArray(suppliedPurposes) || suppliedPurposes.length === 0) {
       invalid(
         `purposeMapping.${id}.purposes`,
         "expected a non-empty purpose array",
       );
     }
     const purposes: number[] = [];
-    for (const [index, purpose] of value.purposes.entries()) {
+    for (const [index, purpose] of suppliedPurposes.entries()) {
       if (!Number.isInteger(purpose) || purpose <= 0) {
         invalid(
           `purposeMapping.${id}.purposes[${index}]`,
@@ -272,13 +307,14 @@ function normalizeConfig(config: BridgeConfig): NormalizedBridgeConfig {
       }
       purposes.push(purpose);
     }
-    normalized[id] = { purposes, match: value.match };
+    normalized[id] = { purposes, match };
   }
 
   return Object.freeze({
     timeoutMs,
     purposeMapping: freezeMapping(normalized),
-    ...(config.fallback ? { fallback: config.fallback } : {}),
+    // Always an own key, so a later read cannot reach a polluted prototype.
+    fallback,
   });
 }
 
@@ -382,6 +418,7 @@ class BridgeLifecycle implements BridgeApi {
   private tcfApi: TcfApi | null = null;
   private listenerId: number | null = null;
   private listenerApi: TcfApi | null = null;
+  private fallbackActivated = false;
   private fallbackUnsubscribes: Array<() => void> = [];
 
   constructor(
@@ -663,18 +700,20 @@ class BridgeLifecycle implements BridgeApi {
     ) {
       return;
     }
-    if (data.gdprApplies === false) {
+    const gdprApplies = readField(data, "gdprApplies");
+    if (gdprApplies === false) {
       this.observeTcf(false, null);
       return;
     }
+    const eventStatus = readField(data, "eventStatus");
     if (
-      data.gdprApplies !== true ||
-      (data.eventStatus !== "tcloaded" &&
-        data.eventStatus !== "useractioncomplete")
+      gdprApplies !== true ||
+      (eventStatus !== "tcloaded" && eventStatus !== "useractioncomplete")
     ) {
       return;
     }
-    const consents = data.purpose?.consents;
+    const purpose = readField(data, "purpose");
+    const consents = purpose && readField(purpose, "consents");
     if (!validBooleanRecord(consents)) {
       return;
     }
@@ -689,9 +728,7 @@ class BridgeLifecycle implements BridgeApi {
     // value on a polluted prototype must never read as a grant.
     const purposeGranted = (purpose: number): boolean =>
       purposeConsents !== null &&
-      Reflect.apply(Object.prototype.hasOwnProperty, purposeConsents, [
-        purpose,
-      ]) &&
+      hasOwn(purposeConsents, purpose) &&
       purposeConsents[purpose] === true;
     const categories = emptyRecord();
     categories.necessary = true;
@@ -750,9 +787,12 @@ class BridgeLifecycle implements BridgeApi {
   }
 
   private activateFallback(): void {
-    if (this.invalidated) {
+    // A confirmation delivered synchronously but past the deadline activates
+    // the fallback inside poll(), which then reaches the deadline itself.
+    if (this.invalidated || this.fallbackActivated) {
       return;
     }
+    this.fallbackActivated = true;
     const factory = this.config.fallback;
     if (!factory) {
       this.emitReady("none", null);
@@ -790,17 +830,14 @@ class BridgeLifecycle implements BridgeApi {
         throw new TypeError("fallback did not return a compatible API");
       }
       const onReady = (payload: BridgeFallbackReadyEvent) => {
-        if (
-          !payload ||
-          typeof payload !== "object" ||
-          (payload.consent !== null &&
-            !this.validFallbackState(payload.consent))
-        ) {
+        if (!payload || typeof payload !== "object") {
           return;
         }
-        const state = payload.consent
-          ? this.fromFallback(payload.consent)
-          : null;
+        const supplied = readField(payload, "consent");
+        if (supplied !== null && !this.validFallbackState(supplied)) {
+          return;
+        }
+        const state = supplied ? this.fromFallback(supplied) : null;
         forward(() => {
           if (state) {
             this.observe(state);
@@ -889,13 +926,13 @@ class BridgeLifecycle implements BridgeApi {
   }
 
   private validFallbackState(
-    state: BridgeFallbackConsentState,
+    state: BridgeFallbackConsentState | null | undefined,
   ): state is BridgeFallbackConsentState {
     return (
-      state !== null &&
+      !!state &&
       typeof state === "object" &&
-      validBooleanRecord(state.categories) &&
-      validBooleanRecord(state.services)
+      validBooleanRecord(readField(state, "categories")) &&
+      validBooleanRecord(readField(state, "services"))
     );
   }
 

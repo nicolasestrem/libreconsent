@@ -7,6 +7,9 @@ type GatedKind = "script" | "iframe" | "placeholder";
 /** A gated script, declared in markup or produced by the BLK-4 net. */
 const SCRIPT_GATE = 'script[type="text/plain"][data-cmp-category]';
 
+/** Tells a category assigned by the BLK-4 net from one the author declared. */
+const NET_MARK = "data-cmp-net";
+
 /**
  * Matches the three declarative gates in document order. One combined query
  * keeps script execution order aligned with markup order (BLK-1).
@@ -53,6 +56,9 @@ function restorableSource(value: string | null): string | null {
   }
 }
 
+/** Ambient only: TypeScript's DOM library does not declare Trusted Types. */
+declare const TrustedScriptURL: { prototype: { toString(): string } };
+
 function isTrustedScriptUrl(value: unknown): boolean {
   const tt = (
     globalThis as {
@@ -93,6 +99,20 @@ function kindOf(element: HTMLElement): GatedKind {
     : "placeholder";
 }
 
+/** Returns the newest source a gated script names, unchecked, or null. */
+function sourceOf(original: Element): string | null {
+  // A diverted URL is always newer than the `src` it replaced (BLK-4).
+  return (
+    original.getAttribute("data-cmp-src") ??
+    original.getAttribute("src") ??
+    // An SVG script names its source in `href`, or in the legacy `xlink:href`.
+    // Told apart by property, since an element can come from another realm.
+    ("src" in original
+      ? null
+      : (original.getAttribute("href") ?? original.getAttribute("xlink:href")))
+  );
+}
+
 /**
  * Re-creates one gated script so the browser executes it.
  *
@@ -105,27 +125,16 @@ function recreate(
   fallbackNonce: string | undefined,
 ): HTMLScriptElement {
   const script = document.createElement("script");
-  const hasDivertedSource = original.hasAttribute("data-cmp-src");
   for (const attribute of Array.from(original.attributes)) {
     if (
       attribute.name === "type" ||
       attribute.name === "nonce" ||
       attribute.name.startsWith("data-cmp-") ||
-      (hasDivertedSource && attribute.name.toLowerCase() === "src")
+      attribute.name.toLowerCase() === "src"
     ) {
       continue;
     }
-    // A gate's own `src` is DOM text exactly like `data-cmp-src` below, so it
-    // goes through the same http(s) check: copying the author's attributes
-    // must not carry a script-executing scheme onto the replacement.
-    const value =
-      attribute.name.toLowerCase() === "src"
-        ? restorableSource(attribute.value)
-        : attribute.value;
-    if (value === null) {
-      continue;
-    }
-    script.setAttribute(attribute.name, value);
+    script.setAttribute(attribute.name, attribute.value);
   }
 
   const type = original.getAttribute("data-cmp-type");
@@ -133,13 +142,17 @@ function recreate(
     script.type = type;
   }
 
-  // A gate produced by the BLK-4 net holds its URL here rather than in `src`,
-  // so that nothing can make the original fetch it. Restore it now — through
-  // the http(s)-only check, so DOM text can never become a script-executing
-  // scheme on the replacement.
-  const restored = restorableSource(original.getAttribute("data-cmp-src"));
-  if (restored !== null) {
-    script.setAttribute("src", restored);
+  // The source is DOM text, so it passes the http(s)-only check before it can
+  // reach the replacement as a script-executing scheme.
+  const source = restorableSource(sourceOf(original));
+  if (source !== null) {
+    // An author's category is never remapped, so its replay goes around the
+    // BLK-4 patch. A category the net assigned only vouches for the URL it
+    // matched, and that URL may have been reassigned since: it is re-checked.
+    (original.hasAttribute(NET_MARK)
+      ? script
+      : Element.prototype
+    ).setAttribute.call(script, "src", source);
   }
 
   // The nonce IDL property is read first: CSP nonce hiding blanks the content
@@ -156,18 +169,18 @@ function recreate(
  * Whether inserting `script` is followed by a `load` or `error` event that later
  * gates must wait for.
  *
- * Browsers silently ignore some scripts (an empty module, `nomodule`, a type
- * they do not recognize). Waiting for one of those would block every later gate
- * on the page, and there is nothing to keep in order.
+ * Only external scripts fire them. An inline module that runs fires neither, and
+ * browsers silently ignore others (`nomodule`, a type they do not recognize).
+ * Waiting for one of those would block every later gate on the page.
  */
 function settles(script: HTMLScriptElement): boolean {
   const type = script.type.trim().toLowerCase();
-  const external = script.hasAttribute("src");
-  return type === "module"
-    ? external || script.textContent !== ""
-    : external &&
-        !script.hasAttribute("nomodule") &&
-        (type === "" || CLASSIC_TYPE.test(type));
+  return (
+    script.hasAttribute("src") &&
+    (type === "module" ||
+      (!script.hasAttribute("nomodule") &&
+        (type === "" || CLASSIC_TYPE.test(type))))
+  );
 }
 
 /**
@@ -282,66 +295,66 @@ export class BlockingController {
      * iframe gate holds its URL (BLK-3).
      */
     const gate = (script: HTMLScriptElement, url: unknown): boolean => {
-      // Coerced rather than type-checked: under `require-trusted-types-for`
-      // conforming code assigns a TrustedScriptURL, and `new URL(...)` is
-      // common. Rejecting non-strings here would fail open on exactly the
-      // most hardened pages.
-      const href = `${url as string}`;
-      const rawCategory = script.getAttribute("data-cmp-category");
-      const existingCategory = rawCategory !== null ? rawCategory.trim() : "";
-      if (existingCategory !== "") {
-        const rawService = script.getAttribute("data-cmp-service");
-        const existingService =
-          rawService !== null && rawService.trim() !== ""
-            ? rawService.trim()
-            : null;
-        if (this.granted(existingCategory, existingService)) {
+      // Callers coerce everything but a TrustedScriptURL, which conforming code
+      // assigns under `require-trusted-types-for`. Rejecting one here would
+      // fail open on exactly the most hardened pages. It is read through the
+      // prototype because own properties can shadow coercion, but not the URL
+      // the browser will fetch.
+      const href =
+        typeof url === "string"
+          ? url
+          : TrustedScriptURL.prototype.toString.call(url);
+      const held = script.getAttribute("data-cmp-category")?.trim() || "";
+      let category = held;
+      let service = script.getAttribute("data-cmp-service")?.trim() || null;
+      if (category !== "" && this.granted(category, service)) {
+        // The URL about to be assigned supersedes one diverted earlier.
+        script.removeAttribute("data-cmp-src");
+        if (!script.hasAttribute(NET_MARK)) {
           return false;
         }
-        // Preserve existing data-cmp-category / data-cmp-service (never remap),
-        // and avoid overwriting a pre-existing data-cmp-type (e.g. module gate).
-        const currentType = script.getAttribute("type");
-        if (currentType !== "text/plain") {
-          if (
-            !script.hasAttribute("data-cmp-type") &&
-            currentType !== null &&
-            currentType.trim() !== ""
-          ) {
-            nativeSetAttribute.call(script, "data-cmp-type", currentType);
-          }
-          script.type = "text/plain";
-        }
-        nativeSetAttribute.call(script, "data-cmp-src", href);
-        if (this.scanned && script.isConnected) {
-          this.track(script);
-        }
-        return true;
+        // The net's category only vouched for the URL it matched.
+        category = "";
       }
-      const match = blocklist.find((candidate) =>
-        href.includes(candidate.pattern),
-      );
-      if (match === undefined) {
-        return false;
-      }
-      const service = match.service ?? null;
-      if (this.granted(match.category, service)) {
-        return false;
+      // A category still denied is kept as it is, never remapped.
+      if (category === "") {
+        const match = blocklist.find((candidate) =>
+          href.includes(candidate.pattern),
+        );
+        if (match === undefined) {
+          return false;
+        }
+        category = match.category;
+        service = match.service ?? null;
+        if (this.granted(category, service)) {
+          return false;
+        }
+        nativeSetAttribute.call(script, "data-cmp-category", category);
+        nativeSetAttribute.call(script, NET_MARK, "");
+        if (service !== null) {
+          nativeSetAttribute.call(script, "data-cmp-service", service);
+        } else if (held !== "") {
+          // Left by the net's earlier match.
+          script.removeAttribute("data-cmp-service");
+        }
       }
 
       // The element must end up looking exactly like a declarative gate so
       // `recreate()` can restore it. The attribute writes deliberately use the
       // captured native method rather than re-entering the patch below.
       const type = script.getAttribute("type");
-      if (type !== null && type.trim() !== "") {
+      if (
+        type !== null &&
+        type.trim() !== "" &&
+        // A script gated before already holds its real type, if it had one.
+        (held === "" ||
+          (type !== "text/plain" && !script.hasAttribute("data-cmp-type")))
+      ) {
         // Preserved so a gated module is not replayed as a classic script.
         nativeSetAttribute.call(script, "data-cmp-type", type);
       }
       script.type = "text/plain";
       nativeSetAttribute.call(script, "data-cmp-src", href);
-      nativeSetAttribute.call(script, "data-cmp-category", match.category);
-      if (service !== null) {
-        nativeSetAttribute.call(script, "data-cmp-service", service);
-      }
       // Only insertions are observable, and a connected element's record was
       // delivered before the diversion above — which is attribute-only, so the
       // observer will never see it. Registering here is the only way a later
@@ -379,13 +392,14 @@ export class BlockingController {
     // Own property on the script prototype, so no other element is affected.
     const patchedSetAttribute = function (
       this: Element,
-      name: string,
-      value: string,
+      ...args: [name: string, value: string]
     ): void {
-      if (!(this instanceof HTMLScriptElement)) {
-        nativeSetAttribute.call(this, name, value);
+      // A missing argument is left to the native method, which throws.
+      if (!(this instanceof HTMLScriptElement) || args.length < 2) {
+        nativeSetAttribute.apply(this, args);
         return;
       }
+      const [name, value] = args;
       const attrName = `${name}`;
       if (attrName.toLowerCase() === "src") {
         const forward: unknown = isTrustedScriptUrl(value) ? value : `${value}`;
@@ -415,11 +429,8 @@ export class BlockingController {
             continue;
           }
           const element = node as Element;
-          if (element.localName === "script") {
-            if (element.matches(SCRIPT_GATE)) {
-              added = this.track(element as HTMLElement) !== null || added;
-              continue;
-            }
+          if (element.localName === "script" && element.matches(SCRIPT_GATE)) {
+            added = this.track(element as HTMLElement) !== null || added;
           }
           if (element.firstElementChild === null) {
             continue;
@@ -478,20 +489,32 @@ export class BlockingController {
    * still able to reach the network.
    */
   private track(element: HTMLElement): GatedEntry | null {
-    const category = element.getAttribute("data-cmp-category");
-    if (category === null || category.trim() === "") {
+    const category = element.getAttribute("data-cmp-category")?.trim();
+    const service = element.getAttribute("data-cmp-service")?.trim() || null;
+    if (!category) {
       return null;
     }
-    if (this.entries.some((existing) => existing.element === element)) {
+    const known = this.entries.filter((entry) => entry.element === element);
+    if (
+      known.some(
+        (entry) => entry.category === category && entry.service === service,
+      )
+    ) {
       return null;
     }
-    const service = element.getAttribute("data-cmp-service");
+    // The net can move a reused element to another gate. One that has not run
+    // yet moves its entry; one that has keeps it, since withdrawal reads it.
+    const waiting = known.find((entry) => !entry.executed);
+    if (waiting !== undefined) {
+      waiting.category = category;
+      waiting.service = service;
+      return waiting;
+    }
     const entry: GatedEntry = {
       kind: kindOf(element),
       element,
-      category: category.trim(),
-      service:
-        service !== null && service.trim() !== "" ? service.trim() : null,
+      category,
+      service,
       scheduled: false,
       executed: false,
       revealed: false,
@@ -601,17 +624,19 @@ export class BlockingController {
       return Promise.resolve();
     }
     const script = recreate(original, this.config.blocking.nonce);
-    // A net-produced gate keeps its URL in `data-cmp-src`, so both are external.
-    const source =
-      original.getAttribute("src") ?? original.getAttribute("data-cmp-src");
     // Fail closed without inserting an empty tag or awaiting events that never
     // fire (and without leaving `entry.executed = true` for reloadOnWithdraw).
-    if (source !== null && !script.hasAttribute("src")) {
+    if (sourceOf(original) !== null && !script.hasAttribute("src")) {
       return Promise.resolve();
     }
-    const inline = !script.hasAttribute("src");
-    if (inline) {
-      script.textContent = original.textContent;
+    if (!script.hasAttribute("src")) {
+      // Only the gate's own text: `textContent` would fold in the body of a
+      // nested gate and run it without the consent that gate asks for.
+      script.textContent = Array.from(original.childNodes, (node) =>
+        // By type, not `instanceof Text`: a page can shadow that global, and
+        // the node can come from another realm. 4 is a CDATA section, in SVG.
+        node.nodeType === 3 || node.nodeType === 4 ? (node as Text).data : "",
+      ).join("");
     }
 
     // Execution is recorded here rather than at queue time, so a gate that was
@@ -619,23 +644,20 @@ export class BlockingController {
     // and therefore never triggers a `reloadOnWithdraw` reload that has nothing
     // to undo.
     const insert = (): void => {
+      // Nested gates stay in the document, to open on their own consent.
+      script.append(...original.children);
       original.replaceWith(script);
       entry.executed = true;
     };
 
-    // An inline module is the one inline gate that does not run on insertion:
-    // evaluation is deferred, and `load` fires once it completes. Treating it
-    // as synchronous would let a following classic gate run ahead of it.
     // Running out of order is exactly what `async` asks for; preserve it.
     if (!settles(script) || original.hasAttribute("async")) {
       insert();
       return Promise.resolve();
     }
-    if (!inline) {
-      // Script-inserted scripts are async by default. Clearing that and
-      // awaiting the fetch is what keeps a src/inline mix in document order.
-      script.async = false;
-    }
+    // Script-inserted scripts are async by default. Clearing that and awaiting
+    // the fetch is what keeps a src/inline mix in document order.
+    script.async = false;
 
     const settled = new Promise<void>((resolve) => {
       const finish = (): void => {
@@ -643,12 +665,6 @@ export class BlockingController {
       };
       script.addEventListener("load", finish, { once: true });
       script.addEventListener("error", finish, { once: true });
-      // An inline module refused by the page's CSP fires neither.
-      script.addEventListener("securitypolicyviolation", (event) => {
-        if (event.disposition === "enforce") {
-          finish();
-        }
-      });
     });
     insert();
     return settled;

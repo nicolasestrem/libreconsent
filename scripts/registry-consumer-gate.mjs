@@ -63,6 +63,15 @@ const APPROVAL_REQUIREMENT =
   "by release:prepare, stored outside this repository and outside every Git " +
   "worktree";
 
+/**
+ * Exact toolchain versions the generated consumer project installs. They
+ * mirror the workspace pins, which a unit test enforces.
+ */
+export const consumerToolchain = {
+  typescript: "5.9.3",
+  vite: "8.4.6",
+};
+
 const USAGE =
   "Usage: pnpm registry:consumer-gate --approval <absolute " +
   "release-manifest.json path> --output <absolute empty directory>";
@@ -381,10 +390,7 @@ function writeConsumerProject(consumerRoot) {
           "@libreconsent/core": RELEASE_VERSION,
           "@libreconsent/ui": RELEASE_VERSION,
         },
-        devDependencies: {
-          typescript: "5.9.3",
-          vite: "8.4.6",
-        },
+        devDependencies: consumerToolchain,
       },
       null,
       2,
@@ -676,7 +682,15 @@ function buildViteConsumer(consumerRoot) {
   run(process.execPath, [vitePath, "build"], { cwd: consumerRoot });
 }
 
-function startStaticServer(root) {
+/**
+ * Serve the built consumer from an ordinary static server on a free port.
+ *
+ * Exported so its containment checks can be tested without the live gate.
+ *
+ * @param {string} root Directory to serve.
+ * @returns {Promise<{ baseUrl: string, server: import("node:http").Server }>}
+ */
+export function startStaticServer(root) {
   const staticRoot = assertDirectory(root, "consumer dist directory");
   const server = createServer((request, response) => {
     if (

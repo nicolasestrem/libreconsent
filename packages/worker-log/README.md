@@ -38,7 +38,7 @@ The request must:
   invalid byte sequences with `400`), valid RFC 9110 `Content-Length`
   (malformed, conflicting, or mismatched values return `400`; consistent
   duplicates are accepted; oversized returns `413`), and stay at or below
-  16 KiB;
+  16 KiB (a body that cannot be read to the end returns `400`);
 - contain no unknown fields and pass strict UUIDv4 (normalized to lowercase for
   rate limiting and storage), positive-integer revision, boolean-category, ISO
   timestamp, and action validation.
@@ -65,9 +65,19 @@ consent ID and its ascending receipt trail; an unknown valid ID has an empty
 trail. The internal numeric row ID is never returned. Every JSON response carries
 `Cache-Control: no-store`.
 
+Any other method returns `405` with an `Allow` header: `POST, OPTIONS` on
+`/receipt`, and `GET` on `/receipts/:consentId`. The second answer is the same for
+every ID and credential.
+
 The example explicitly disables Workers observability. Do not enable invocation
 logging for this Worker: request URLs contain consent IDs and retrieval headers
 contain the bearer credential. D1 is the intentionally minimal audit store.
+
+Unexpected failures (`500`) and failed retention purges are written with
+`console.error`. Each entry holds only the operation, the error type, and D1 or
+SQLite error codes, never the error message, a consent ID, or a credential. The
+example disables observability, so Workers Logs does not store these entries.
+`wrangler tail` prints logs live, together with request URLs.
 
 ## Upgrade
 
@@ -109,9 +119,9 @@ bindings, plus a current authenticated Wrangler.
    `namespace_id`, and replace `ALLOWED_ORIGINS` with a comma-separated list
    of exact HTTP(S) origins. Keep account IDs and deployment-specific
    configuration out of version control. The example uses
-   `compatibility_date: "2026-12-17"` and omits redundant `nodejs_compat`
-   (zero Node APIs are used, verified under
-   `["no_nodejs_compat", "no_nodejs_compat_v2"]`).
+   `compatibility_date: "2026-12-17"` and needs no `nodejs_compat`: the package
+   test suite runs the Worker source with both `no_nodejs_compat` and
+   `no_nodejs_compat_v2` set.
 
 3. Set the bearer secret. Do not put it in Wrangler configuration:
 

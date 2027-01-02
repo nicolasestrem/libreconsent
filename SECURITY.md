@@ -9,7 +9,8 @@ consequences beyond the usual, so reports are welcome and taken seriously.
 | Version | Supported |
 |---|---|
 | 1.1.x | Yes |
-| < 1.1.0 | No |
+| 1.0.x | Yes |
+| < 1.0.0 | No |
 
 Fixes land on the latest 1.x line. There is no backport policy for older
 lines yet; if that changes, this table changes with it.
@@ -124,14 +125,17 @@ maintainer response and still contains no vulnerability details.
 
 ## What the project already does
 
-CI enforces the mechanical half of the security posture on every run: the
-source scan in `scripts/guardrails.test.mjs` rejects `eval`, `new Function`,
-HTML-sink assignment, `document.write`, unexpected network APIs, any
-`__tcfapi` provider/emission construct, and any third-party runtime dependency
-in a shipped package. Both `data-cmp-src` and declarative script `src` pass
-through `restorableSource()` (`http:`/`https:` only), and core remains
-deliberately policy-free under Trusted Types (`KG-15`). Browser fixtures assert
-pre-decision network silence and a strict CSP with no `'unsafe-inline'`.
+CI enforces the mechanical half of the security posture on every run. The
+source scan in `scripts/guardrails.test.mjs` covers core, UI, and bridge. It
+rejects `eval`, `new Function`, HTML-sink assignment, `document.write`,
+unexpected network APIs, and code that assigns or defines `__tcfapi` or writes
+a literal TC string or CMP ID. The scan matches source text: a name or value
+that is computed, aliased, or held in a variable can escape it, so it backs up
+code review and does not replace it. CI also rejects any third-party runtime
+dependency in a shipped package. Both `data-cmp-src` and declarative script
+`src` pass through `restorableSource()` (`http:`/`https:` only), and core
+remains deliberately policy-free under Trusted Types (`KG-15`). Browser fixtures
+assert pre-decision network silence and a strict CSP with no `'unsafe-inline'`.
 
 [specs/SECURITY_CHECKLIST.md](specs/SECURITY_CHECKLIST.md) is the maintainer's
 internal audit checklist, run when a shipped package changes materially. It is

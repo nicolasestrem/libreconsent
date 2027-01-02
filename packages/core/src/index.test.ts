@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { hasOwn } from "./config";
 import { translate } from "./i18n";
 import {
+  type BlocklistEntry,
   type CmpConfig,
   type ConsentApi,
   ConsentError,
@@ -462,6 +463,21 @@ describe("configuration (CFG-1..7)", () => {
       );
     },
   );
+
+  test("reads consentMode.defaults.deniedRegions once", () => {
+    const readRegions = vi.fn(() => ["fr"]);
+    const defaults = Object.defineProperty({}, "deniedRegions", {
+      enumerable: true,
+      get: readRegions,
+    }) as { deniedRegions: string[] };
+
+    const api = start(baseConfig({ consentMode: { enabled: true, defaults } }));
+
+    expect(api.getConfig().consentMode.defaults).toEqual({
+      deniedRegions: ["FR"],
+    });
+    expect(readRegions).toHaveBeenCalledTimes(1);
+  });
 
   test.each(["toString", "__proto__"])(
     "rejects prototype-named default locale %s without reading Object.prototype (F-20)",
@@ -1115,6 +1131,41 @@ describe("initialization, region resolution, and singleton behavior (CFG-9, CORE
     );
 
     expect(second).toBe(first);
+  });
+
+  test("orders canonically equivalent dictionary keys by code unit in singleton comparison (F-24)", () => {
+    // Composed and decomposed forms are distinct keys, yet localeCompare()
+    // returns 0 for them, which would keep insertion order and reject an
+    // equivalent second init().
+    const composed = ["caf\u00e9", "Composed"] as const;
+    const decomposed = ["cafe\u0301", "Decomposed"] as const;
+    const withKeys = (
+      ...extra: (readonly [string, string])[]
+    ): Partial<CmpConfig> => ({
+      i18n: {
+        default: "en",
+        translations: { en: { ...dictionary, ...Object.fromEntries(extra) } },
+      },
+    });
+
+    const first = start(baseConfig(withKeys(composed, decomposed)));
+    const second = start(baseConfig(withKeys(decomposed, composed)));
+
+    expect(second).toBe(first);
+  });
+
+  test("accepts a blocklist typed with the root BlocklistEntry export (F-15)", () => {
+    // The typecheck gate is the guard: dropping the root export fails `tsc`,
+    // while Vitest erases the type.
+    const entry: BlocklistEntry = {
+      pattern: "cdn.example.test",
+      category: "analytics",
+      service: "ga",
+    };
+
+    const api = start(baseConfig({ blocking: { blocklist: [entry] } }));
+
+    expect(api.getConfig().blocking.blocklist).toEqual([entry]);
   });
 
   test("awaits region resolution, normalizes it, and applies matching services", async () => {
@@ -1839,6 +1890,31 @@ describe("storage, expiry, and revision handling (CORE-5, CORE-8..11)", () => {
     const ready = await waitForReady(second);
     expect(ready).toMatchObject({ reason: "restored" });
     expect(second.getConsent()).toEqual(decision);
+  });
+
+  test("persists and restores a decision whose ids hold lone surrogates", async () => {
+    // JSON.stringify() escapes lone surrogates, so the encodeURIComponent()
+    // that follows never sees one and cannot throw.
+    const config = baseConfig();
+    config.categories.push({
+      id: "\ud800",
+      label: "category.functional.label",
+      description: "category.functional.description",
+      services: [{ id: "\udfff", label: "service.regional.label" }],
+    });
+    const first = start(config);
+    await waitForReady(first);
+    first.acceptAll();
+    const cookie = document.cookie;
+    expect(cookie).toContain("libreconsent=");
+    first.reset();
+    setDocumentCookie(`${cookie}; Path=/`);
+
+    const second = start(config);
+    await waitForReady(second);
+
+    expect(second.getConsent()?.categories["\ud800"]).toBe(true);
+    expect(second.getConsent()?.services["\udfff"]).toBe(true);
   });
 
   test("uses a valid cookie as source of truth and reconciles its mirror", async () => {

@@ -12,7 +12,9 @@ non-empty `[Unreleased]`.
 manifest version from `RELEASE_VERSION`, so a missed bump fails there
 rather than reaching the registry. Package READMEs also carry
 `tree/v$VERSION` and `blob/v$VERSION` permalinks, which npm renders
-against the tag rather than the default branch.
+against the tag rather than the default branch. Bump those by hand: no check
+covers them. The core README's `specs/US_NOTES.md` links point at `main` on
+purpose, because that research record is refreshed between releases.
 
 Everything up to and including `release:prepare` is reversible. Everything
 after the tag is not.

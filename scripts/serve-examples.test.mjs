@@ -5,13 +5,17 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { createLinkedRoot, OUTSIDE_SECRET } from "./linked-root-fixture.mjs";
+
+const serverScript = path.resolve("scripts/serve-examples.mjs");
 
 function randomPort() {
   return 42_000 + Math.floor(Math.random() * 1_000);
 }
 
-function startServer(port, env = {}) {
-  const child = spawn(process.execPath, ["scripts/serve-examples.mjs"], {
+function startServer(port, env = {}, cwd = process.cwd()) {
+  const child = spawn(process.execPath, [serverScript], {
+    cwd,
     env: {
       ...process.env,
       LIBRECONSENT_HEAD_SNIPPET_PATH:
@@ -72,6 +76,27 @@ describe("example fixture server", () => {
       await expect(response.text()).resolves.toBe("Not found");
     } finally {
       await stopServer(server);
+    }
+  });
+
+  test("refuses to serve a link that escapes the examples directory", async () => {
+    // The server always serves `examples/` under its working directory.
+    const { sandbox, cleanup } = createLinkedRoot("examples");
+    const port = randomPort();
+    const server = await startServer(port, {}, sandbox);
+
+    try {
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const escaped = await fetch(`${baseUrl}/escape-link/file.txt`);
+      expect(escaped.status).toBe(403);
+      expect(await escaped.text()).not.toContain(OUTSIDE_SECRET);
+
+      const internal = await fetch(`${baseUrl}/internal-link/file.txt`);
+      expect(internal.status).toBe(200);
+      expect(await internal.text()).toBe("inside ok");
+    } finally {
+      await stopServer(server);
+      cleanup();
     }
   });
 

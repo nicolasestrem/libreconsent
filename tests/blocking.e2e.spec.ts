@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 interface ConsentControls {
   acceptAll(): void;
+  setConsent(selection: { categories: Record<string, boolean> }): void;
   withdraw(): void;
 }
 
@@ -13,6 +14,15 @@ function acceptAll(): void {
     throw new Error("libreconsent core did not initialize");
   }
   scoped.__lcApi.acceptAll();
+}
+
+/** Runs in the page. Self-contained so `page.evaluate` can serialize it. */
+function grantAnalytics(): void {
+  const scoped = window as typeof window & { __lcApi?: ConsentControls };
+  if (!scoped.__lcApi) {
+    throw new Error("libreconsent core did not initialize");
+  }
+  scoped.__lcApi.setConsent({ categories: { analytics: true } });
 }
 
 /** Runs in the page. Self-contained so `page.evaluate` can serialize it. */
@@ -134,6 +144,142 @@ test("gates that never fire load or error do not stall later ones (BLK-1)", asyn
     "src-first",
     "inline-2",
   ]);
+});
+
+test("an inline module gate runs without stalling later gates (BLK-1)", async ({
+  page,
+}) => {
+  await prependGates(
+    page,
+    `<script type="text/plain" data-cmp-category="analytics" data-cmp-type="module">window.__order.push("module");</script>`,
+  );
+  await openFixture(page, "blocking-site");
+  await page.evaluate(acceptAll);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("module");
+});
+
+test("an author gate runs on its own category when the blocklist maps its URL elsewhere (BLK-1, BLK-4)", async ({
+  page,
+}) => {
+  const requested: string[] = [];
+  page.on("request", (request) => {
+    requested.push(request.url());
+  });
+  // The fixture declares first.js as analytics; the net says marketing.
+  await page.route("**/blocking-site/", async (route) => {
+    const html = await (await route.fetch()).text();
+    const body = html.replace(
+      "i18n: {",
+      'blocking: { blocklist: [{ pattern: "first.js", category: "marketing" }] },\n        i18n: {',
+    );
+    expect(body).not.toBe(html);
+    await route.fulfill({ contentType: "text/html", body });
+  });
+  await openFixture(page, "blocking-site");
+  // Same URL with no author category: only the net's marketing mapping applies.
+  await page.evaluate(() => {
+    const script = document.createElement("script");
+    script.id = "net";
+    script.src = "/blocking-site/first.js";
+    document.body.append(script);
+  });
+  await page.evaluate(grantAnalytics);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  const order = await page.evaluate(executionOrder);
+  expect(order.filter((marker) => marker !== "async")).toEqual([
+    "inline-1",
+    "src-first",
+    "inline-2",
+  ]);
+  expect(requested.filter((url) => url.endsWith("/first.js"))).toHaveLength(1);
+  await expect(page.locator("#net")).toHaveAttribute("type", "text/plain");
+});
+
+test("a blocklisted script reused for another category's URL stays blocked (BLK-4)", async ({
+  page,
+}) => {
+  const requested: string[] = [];
+  page.on("request", (request) => {
+    requested.push(new URL(request.url()).search);
+  });
+  await page.route("**/blocking-site/", async (route) => {
+    const html = await (await route.fetch()).text();
+    const body = html.replace(
+      "i18n: {",
+      'blocking: { blocklist: [{ pattern: "?stats", category: "analytics" }, { pattern: "?ads", category: "marketing" }] },\n        i18n: {',
+    );
+    expect(body).not.toBe(html);
+    await route.fulfill({ contentType: "text/html", body });
+  });
+  await openFixture(page, "blocking-site");
+  const reused = await page.evaluateHandle(() => {
+    const script = document.createElement("script");
+    script.id = "reused";
+    script.src = "/blocking-site/first.js?stats";
+    return script;
+  });
+  await page.evaluate(grantAnalytics);
+  await reused.evaluate((script) => {
+    script.type = "text/javascript";
+    script.src = "/blocking-site/first.js?ads";
+    document.body.append(script);
+  });
+
+  // Diverted on assignment, so there is no source left to fetch.
+  await expect(page.locator("#reused")).toHaveAttribute("type", "text/plain");
+  await expect(page.locator("#reused")).not.toHaveAttribute("src");
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  expect(requested).not.toContain("?ads");
+
+  await page.evaluate(acceptAll);
+  await expect.poll(() => requested).toContain("?ads");
+});
+
+test("SVG script gates replay from href (BLK-1)", async ({ page }) => {
+  await prependGates(
+    page,
+    `<svg>
+      <script type="text/plain" data-cmp-category="analytics" href="/blocking-site/first.js"></script>
+      <script type="text/plain" data-cmp-category="analytics" xlink:href="/blocking-site/first.js"></script>
+    </svg>`,
+  );
+  await openFixture(page, "blocking-site");
+  await page.evaluate(acceptAll);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  const order = await page.evaluate(executionOrder);
+  expect(order.filter((marker) => marker !== "async")).toEqual([
+    "src-first",
+    "src-first",
+    "inline-1",
+    "src-first",
+    "inline-2",
+  ]);
+});
+
+test("a gate nested in another runs only on its own consent (BLK-1)", async ({
+  page,
+}) => {
+  // Script children are parsed as elements in SVG, so markup alone can nest.
+  await prependGates(
+    page,
+    `<svg>
+      <script type="text/plain" data-cmp-category="analytics">window.__order.push("outer");<script type="text/plain" data-cmp-category="marketing">window.__order.push("nested");</script></script>
+    </svg>`,
+  );
+  await openFixture(page, "blocking-site");
+  await page.evaluate(grantAnalytics);
+
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("inline-2");
+  const order = await page.evaluate(executionOrder);
+  expect(order).toContain("outer");
+  expect(order).not.toContain("nested");
+
+  await page.evaluate(acceptAll);
+  await expect.poll(() => page.evaluate(executionOrder)).toContain("nested");
 });
 
 test("an inline module refused by CSP does not stall later gates (BLK-2)", async ({
@@ -404,6 +550,40 @@ for (const variant of [
     expect(await page.evaluate(executedScripts)).toEqual(before);
   });
 }
+
+test("a blocklisted script stays silent when its TrustedScriptURL shadows coercion (BLK-4)", async ({
+  page,
+}) => {
+  const requested: string[] = [];
+  page.on("request", (request) => {
+    requested.push(request.url());
+  });
+
+  await openDynamicFixture(page);
+  await page.evaluate(() => {
+    const { trustedTypes } = window as unknown as {
+      trustedTypes: {
+        createPolicy(
+          name: string,
+          rules: { createScriptURL: (url: string) => string },
+        ): { createScriptURL(url: string): object };
+      };
+    };
+    const url = trustedTypes
+      .createPolicy("fixture", { createScriptURL: (value) => value })
+      .createScriptURL("/dynamic-site/vendor.js");
+    const script = document.createElement("script");
+    script.src = Object.assign(url, {
+      [Symbol.toPrimitive]: () => "/dynamic-site/allowed.js",
+    }) as unknown as string;
+    document.body.append(script);
+  });
+  // Round-trips through the server so a real fetch would have landed by now.
+  await page.evaluate(() => fetch("/dynamic-site/allowed.js"));
+
+  expect(requested.filter((url) => url.endsWith("/vendor.js"))).toEqual([]);
+  expect(await page.evaluate(executedScripts)).toEqual(["allowed"]);
+});
 
 test("granting consent executes a neutered dynamic script (BLK-4)", async ({
   page,

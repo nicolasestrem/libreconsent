@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import worker from "./index";
 
 const ORIGIN = "https://app.example.test";
@@ -75,6 +75,26 @@ function get(consentId = CONSENT_ID, token = TOKEN): Promise<Response> {
       },
     ),
   );
+}
+
+/** Test env whose every D1 statement rejects with `error`. */
+function envWithFailingDb(
+  error: Error,
+  overrides: Record<string, unknown> = {},
+): unknown {
+  const statement = {
+    bind: () => statement,
+    run: () => Promise.reject(error),
+    all: () => Promise.reject(error),
+  };
+  return {
+    ALLOWED_ORIGINS: env.ALLOWED_ORIGINS,
+    AUDIT_BEARER_TOKEN: env.AUDIT_BEARER_TOKEN,
+    RETENTION_DAYS: env.RETENTION_DAYS,
+    RECEIPT_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    DB: { prepare: () => statement },
+    ...overrides,
+  };
 }
 
 describe("D1 migration", () => {
@@ -268,6 +288,89 @@ describe("POST /receipt", () => {
       error: "Request body must be valid UTF-8.",
     });
   });
+
+  test("rejects otherwise valid receipt JSON containing an invalid UTF-8 byte", async () => {
+    const bytes = new TextEncoder().encode(
+      JSON.stringify(receipt({ categories: { "analytics#": true } })),
+    );
+    bytes[bytes.indexOf("#".charCodeAt(0))] = 0xff;
+    // Lenient decoding would turn this into a storable receipt.
+    expect(() => JSON.parse(new TextDecoder().decode(bytes))).not.toThrow();
+
+    const response = await postRaw(bytes);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "Request body must be valid UTF-8.",
+    });
+    const stored = await env.DB.prepare(
+      "SELECT id FROM consent_receipts",
+    ).all();
+    expect(stored.results).toEqual([]);
+  });
+
+  test("ignores a leading UTF-8 BOM (RFC 8259 section 8.1)", async () => {
+    const response = await postRaw(`\uFEFF${JSON.stringify(receipt())}`);
+    expect(response.status).toBe(201);
+  });
+
+  test.each([
+    ["TypeError", new TypeError("stream failed")],
+    ["RangeError", new RangeError("stream failed")],
+    ["SyntaxError", new SyntaxError("Content-Length stream failed")],
+  ])(
+    "reports a body stream %s as unreadable, not as bad UTF-8, size, or JSON",
+    async (_name, error) => {
+      const response = await postRaw(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(error);
+          },
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+      await expect(response.json()).resolves.toEqual({
+        error: "Request body could not be read.",
+      });
+    },
+  );
+
+  test("keeps 413 when cancelling an oversized body stream fails", async () => {
+    const response = await postRaw(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(new Uint8Array(16 * 1024 + 1).fill(0x20));
+        },
+        cancel() {
+          throw new TypeError("cancel failed");
+        },
+      }),
+    );
+    expect(response.status).toBe(413);
+  });
+
+  test.each([
+    ["malformed JSON", "{"],
+    ["missing body", null],
+  ])("keeps the JSON error for %s", async (_name, body) => {
+    const response = await postRaw(body);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "Request body must contain valid JSON.",
+    });
+  });
+
+  test.each(["GET", "HEAD", "PUT", "DELETE"])(
+    "returns 405 with Allow for %s /receipt",
+    async (method) => {
+      const response = await dispatch(
+        new Request("https://worker.example.test/receipt", { method }),
+      );
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("POST, OPTIONS");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    },
+  );
 
   test("accepts valid multibyte UTF-8 JSON", async () => {
     const response = await post(receipt({ categories: { préférence: true } }));
@@ -642,8 +745,61 @@ describe("GET /receipts/:consentId", () => {
         headers: { authorization: `Bearer ${TOKEN}` },
       }),
     );
-    expect(postMalformed.status).toBe(404);
+    expect(postMalformed.status).toBe(405);
+    expect(postMalformed.headers.get("allow")).toBe("GET");
   });
+
+  test.each(["HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"])(
+    "returns an identical 405 with Allow: GET for %s whatever the ID or credential",
+    async (method) => {
+      expect((await post()).status).toBe(201);
+      const seen = new Set<string>();
+      for (const id of [
+        CONSENT_ID,
+        "62b32f93-f989-4af5-906a-80d7c265141e",
+        "not-a-uuid",
+        "%E0%A4%A",
+      ]) {
+        for (const authorization of [
+          undefined,
+          "Bearer wrong",
+          `Bearer ${TOKEN}`,
+        ]) {
+          const headers = new Headers({
+            origin: ORIGIN,
+            "access-control-request-method": "GET",
+          });
+          if (authorization) {
+            headers.set("authorization", authorization);
+          }
+          const response = await dispatch(
+            new Request(`https://worker.example.test/receipts/${id}`, {
+              method,
+              headers,
+            }),
+          );
+          seen.add(
+            JSON.stringify([
+              response.status,
+              [...response.headers],
+              await response.text(),
+            ]),
+          );
+        }
+      }
+      expect([...seen]).toEqual([
+        JSON.stringify([
+          405,
+          [
+            ["allow", "GET"],
+            ["cache-control", "no-store"],
+            ["content-type", "application/json; charset=utf-8"],
+          ],
+          '{"error":"Method not allowed."}',
+        ]),
+      ]);
+    },
+  );
 
   test("returns an empty trail for an unknown consent ID", async () => {
     const response = await get("62b32f93-f989-4af5-906a-80d7c265141e");
@@ -711,7 +867,130 @@ describe("GET /receipts/:consentId", () => {
   });
 });
 
+describe("failure logging", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const auditUrl = `https://worker.example.test/receipts/${CONSENT_ID}`;
+  const requests = {
+    "POST /receipt": () =>
+      new Request("https://worker.example.test/receipt", {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify(receipt()),
+      }),
+    "GET /receipts/:consentId": () =>
+      new Request(auditUrl, { headers: { authorization: `Bearer ${TOKEN}` } }),
+  };
+
+  test.each(Object.entries(requests))(
+    "logs an unexpected %s failure without request or consent data",
+    async (route, request) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const response = await worker.fetch(
+        request(),
+        envWithFailingDb(
+          new Error(
+            `D1_ERROR: failed for ${CONSENT_ID} ${TOKEN} analytics: SQLITE_ERROR`,
+          ),
+        ),
+      );
+      expect(response.status).toBe(500);
+      await expect(response.json()).resolves.toEqual({
+        error: "Internal server error.",
+      });
+      expect(log.mock.calls).toEqual([
+        [
+          {
+            event: "libreconsent.worker-log.failure",
+            operation: route,
+            error: "Error",
+            codes: ["D1_ERROR", "SQLITE_ERROR"],
+          },
+        ],
+      ]);
+    },
+  );
+
+  test("does not log stored categories quoted by a JSON parse error", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const row = { categories: "SQLITE_X" };
+    const statement = {
+      bind: () => statement,
+      all: async () => ({ results: [row] }),
+    };
+    const response = await worker.fetch(
+      requests["GET /receipts/:consentId"](),
+      envWithFailingDb(new Error("unused"), {
+        DB: { prepare: () => statement },
+      }),
+    );
+    expect(response.status).toBe(500);
+    expect(log.mock.calls).toEqual([
+      [
+        {
+          event: "libreconsent.worker-log.failure",
+          operation: "GET /receipts/:consentId",
+          error: "SyntaxError",
+          codes: [],
+        },
+      ],
+    ]);
+  });
+
+  test("does not log expected client errors", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await postRaw("{")).status).toBe(400);
+    expect((await get(CONSENT_ID, "wrong-token")).status).toBe(401);
+    expect(log).not.toHaveBeenCalled();
+  });
+});
+
 describe("scheduled retention purge", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test.each([
+    [
+      "D1 fails",
+      envWithFailingDb(new Error("D1_ERROR: no such table: SQLITE_ERROR")),
+      "D1_ERROR: no such table: SQLITE_ERROR",
+      ["D1_ERROR", "SQLITE_ERROR"],
+    ],
+    [
+      "RETENTION_DAYS is invalid",
+      envWithFailingDb(new Error("unused"), { RETENTION_DAYS: "0" }),
+      "RETENTION_DAYS must be an integer from 1 to 3650.",
+      [],
+    ],
+  ])(
+    "logs and rethrows when %s so the cron run is marked failed",
+    async (_name, failingEnv, message, codes) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      await expect(
+        worker.scheduled(
+          createScheduledController({
+            scheduledTime: Date.parse("2026-07-27T00:00:00.000Z"),
+            cron: "0 0 * * *",
+          }),
+          failingEnv,
+        ),
+      ).rejects.toThrow(message);
+      expect(log.mock.calls).toEqual([
+        [
+          {
+            event: "libreconsent.worker-log.failure",
+            operation: "scheduled purge",
+            error: "Error",
+            codes,
+          },
+        ],
+      ]);
+    },
+  );
+
   test("uses scheduledTime and the configured retention period", async () => {
     await env.DB.batch([
       env.DB.prepare(
@@ -758,3 +1037,32 @@ describe("scheduled retention purge", () => {
 });
 
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+describe("without Node.js compatibility", () => {
+  test("serves the full receipt flow with both Node.js flags disabled", async () => {
+    const worker = env.NO_NODE_WORKER;
+    const probe = await worker.fetch("https://worker.example.test/__probe");
+    await expect(probe.json()).resolves.toEqual({
+      process: "undefined",
+      Buffer: "undefined",
+      nodeBuiltin: false,
+    });
+
+    const stored = await worker.fetch("https://worker.example.test/receipt", {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify(receipt()),
+    });
+    expect(stored.status).toBe(201);
+
+    const audit = await worker.fetch(
+      `https://worker.example.test/receipts/${CONSENT_ID}`,
+      { headers: { authorization: `Bearer ${TOKEN}` } },
+    );
+    expect(audit.status).toBe(200);
+    await expect(audit.json()).resolves.toMatchObject({
+      consentId: CONSENT_ID,
+      receipts: [{ consentId: CONSENT_ID, action: "consent" }],
+    });
+  });
+});

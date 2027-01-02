@@ -12,9 +12,15 @@ All notable changes to this project are documented in this file.
   empty (use `"denied-everywhere"` or omit `defaults`); and `storage.domain` must
   be a hostname, optionally with a leading dot, so a trailing dot or an
   underscore is refused.
+- `@libreconsent/core`: a script gate you author now always follows its own
+  `data-cmp-category`. Before, a `blocking.blocklist` pattern that matched its URL
+  moved it to the pattern's category when it was replayed.
 - `@libreconsent/bridge`: `initBridge()` now throws `TypeError` for an explicit
-  `timeoutMs: null` (omit it for the `3000` default) and for a `timeoutMs` above
-  `2147483647`.
+  `timeoutMs: null` (omit it for the `3000` default), for a `timeoutMs` above
+  `2147483647`, and for an explicit `purposeMapping: null` (omit it for the
+  default mapping).
+- `@libreconsent/worker-log`: a method other than `GET` on
+  `/receipts/:consentId` now returns `405` with `Allow: GET` instead of `404`.
 - `@libreconsent/worker-log`: consent IDs are stored and queried in lowercase.
   After deploying the new Worker, apply migration `0002_lowercase_consent_id.sql`;
   until then, receipts an earlier release stored with uppercase hex digits are not
@@ -39,6 +45,12 @@ All notable changes to this project are documented in this file.
   written before this key existed keep working.
 - `packages/worker-log/migrations/0002_lowercase_consent_id.sql`, which
   lowercases consent IDs stored by earlier releases.
+- `@libreconsent/worker-log` logs unexpected request failures and failed
+  retention purges with `console.error`: the operation, the error type, and D1
+  error codes only. The example configuration disables observability, so these
+  logs are not kept by default.
+- CI runs `pnpm audit` after the other gates. `pnpm check` does not, because the
+  audit needs the npm registry.
 - Additive root TypeScript type exports: `BlocklistEntry` from
   `@libreconsent/core` and `FabPosition` from `@libreconsent/ui` (F-15).
 - CA `11 CCR § 7025(c)(6)` GPC-honored confirmation in `@libreconsent/ui`:
@@ -62,27 +74,29 @@ All notable changes to this project are documented in this file.
 
 - Migrated `packages/worker-log` tests from deprecated
   `@cloudflare/vitest-pool-workers` to `@cloudflare/vitest-plugin@1.13.2`,
-  `wrangler@4.177.0`, and `@cloudflare/workers-types@5.20261217.1` (stable
+  `wrangler@4.177.0`, and `@cloudflare/workers-types@5.20261223.1` (stable
   `miniflare@5.20261217.1`; removed stale `minimumReleaseAgeExclude`),
   superseding the earlier `#30` hold (`vitest` pinned back to `4.1.12` while
   waiting on stable `miniflare` 5).
 - Upgraded dev toolchain: `vitest@5.1.2`, `jsdom@31.3.0`,
   `@biomejs/biome@2.6.12` (with Biome 2.6 default Markdown formatting/linting
-  disabled), `@axe-core/playwright@4.14.1`, `@playwright/test@1.65.2`,
-  `size-limit@13.1.1` / `@size-limit/file@13.1.1`, and `@types/node@24.19.5`.
+  disabled), `@axe-core/playwright@4.14.1`, `@playwright/test@1.66.1`,
+  `size-limit@13.1.1` / `@size-limit/file@13.1.1`, and `@types/node@26.6.12`.
 - Upgraded five SHA-pinned GitHub Actions to `node24` commits
   (`checkout@v7.0.1`, `pnpm/action-setup@v6.1.1`, `setup-node@v7.2.0` reading
   `.nvmrc`, `upload-artifact@v7.0.2`, `claude-code-action@v1.0.298`), added job
   `timeout-minutes` and `claude.yml` `concurrency`, added
   `.github/dependabot.yml`, and updated `.github/ISSUE_TEMPLATE/bug_report.yml`
   placeholder `1.0.0` → `1.1.1`.
+- The root `package.json` (private, not published) is now `"type": "module"`.
+- `SECURITY.md` lists 1.1.x as supported, next to 1.0.x.
 - Refreshed specs, decision log (`D-058` → `superseded (by D-066)`, added
-  `D-068`–`D-070`), traceability matrix (6 drifted titles fixed, `CM-1` `<br>`
+  `D-068`–`D-073`), traceability matrix (6 drifted titles fixed, `CM-1` `<br>`
   separator fixed, M2–M4 and security regression tests mapped), checklists
   (`A11Y_CHECKLIST.md`, `SECURITY_CHECKLIST.md` with dated `2026-12-31`
   automated baseline notes while leaving all manual checkboxes unchecked),
   `07_KNOWN_GAPS.md` (`KG-15` Trusted Types, `KG-16` EU Digital Omnibus,
-  `KG-17` backlog), `README.md`, `SECURITY.md`, and all four package READMEs.
+  `KG-17` closed backlog), `README.md`, `SECURITY.md`, and all four package READMEs.
 
 ### Fixed
 
@@ -99,8 +113,9 @@ All notable changes to this project are documented in this file.
   - Closed the remaining ways one gate could block every later gate on the page:
     a gate inside a detached container (which could also run after a withdrawal
     once the container was re-attached), and replacements that never fire `load`
-    or `error` (`nomodule`, an unrecognized `data-cmp-type`, an empty inline
-    module, an inline module refused by CSP).
+    or `error` (`nomodule`, an unrecognized `data-cmp-type`, and every inline
+    module). An inline module is therefore no longer awaited, and a later gate
+    can run before it.
   - A gate that throws while being re-created no longer drops the rest of its
     round, and stays eligible for the next decision.
   - F-05: validated `storage.domain` against RFC 1035/1123 hostnames.
@@ -114,13 +129,25 @@ All notable changes to this project are documented in this file.
     restored focus only when focus was inside the replaced placeholder.
   - F-17: fast-pathed `MutationObserver` for leaves, direct scripts, nested
     gates, and SVG scripts.
-  - F-18 (`M2-CH-01/05/06`): tightened `consentMode.defaults` validation
-    (`hasOwn`, no extra/symbol/inherited keys, non-empty unique
+  - F-18: tightened `consentMode.defaults` validation
+    (own keys only, no extra/symbol/inherited keys, non-empty unique
     `deniedRegions`, single-read getter/length hardening in head bootstrap).
-  - F-20 & F-24: guarded locale/category lookups with `Object.hasOwn` and
+  - F-20 & F-24: guarded locale/category lookups with own-property checks and
     replaced `localeCompare` with deterministic UTF-16 code-unit ordering.
   - F-31: split `head-snippet` `tsup` config (removed `clean` race and unused
     `globalName`).
+  - A script gate nested inside another gate no longer runs on the outer gate's
+    consent. It stays in the document and opens on its own.
+  - SVG script gates replay from `href` or `xlink:href`, through the same
+    http(s)-only check as `src`.
+  - A script element gated by the blocklist and then reused for another URL is
+    checked against the blocklist again. Before, it could run a script whose own
+    category was denied.
+  - When a gated script's `src` is assigned again after the grant, the newest URL
+    runs instead of the one diverted earlier.
+  - The blocklist matches a `TrustedScriptURL` on its real URL, even when the
+    object shadows `toString`. `script.setAttribute("src")` without a value throws
+    the native `TypeError`.
 - **UI (`@libreconsent/ui`, M3):**
   - F-03: trapped `Shift+Tab` and `Tab` from initial container focus on a
     `modal` banner.
@@ -130,10 +157,11 @@ All notable changes to this project are documented in this file.
   - F-10: declared `color-scheme` (`light dark`, `light`, `dark`) on `.lc-root`.
   - F-11: improved mobile/short-viewport/safe-area layout (`margin: auto`
     Safari-safe centering, `box`/`modal` column flex, overflow wrapping,
-    collision-free `encodeURIComponent` DOM IDs).
+    end padding in scrolled banners, collision-free DOM IDs for any category or
+    service ID). Long unbroken titles, descriptions, and status text wrap.
   - F-12: added native `<label for>` associations, cookie-table
     `aria-labelledby`, and ≥ 24×24 px `.lc-check` hit targets.
-  - F-20 & F-21: guarded dictionary lookups with `Object.hasOwn` (plus
+  - F-20 & F-21: guarded dictionary lookups with own-property checks (plus
     `modal.ts` `__proto__` own-property fix when saving) and fell back to the
     configured default locale UI dictionary before `uiEn`.
   - F-22: rejected array arguments in `normalizeOptions([])`.
@@ -144,15 +172,23 @@ All notable changes to this project are documented in this file.
 - **Bridge & Worker-Log (M4):**
   - Bridge F-16: capped `timeoutMs` at `2147483647` (32-bit signed timer max)
     and rejected explicit `null` synchronously.
-  - Bridge F-24: compared `purposeMapping` keys and state fingerprints in
-    deterministic UTF-16 code-unit order without `localeCompare`.
-  - Bridge: purpose grants are read from own properties only, so a polluted
-    `Object.prototype` cannot turn a purpose the CMP omitted into a grant.
+  - Bridge F-24: compared state fingerprints in deterministic UTF-16 code-unit
+    order without `localeCompare`. `purposeMapping` keys use the same comparison;
+    their order was already deterministic.
+  - Bridge: configuration, CMP data, and fallback payloads are read without
+    values planted on `Object.prototype`. An inherited purpose, or an inherited
+    `gdprApplies: false`, can no longer turn into a grant.
+  - Bridge: the fallback factory runs once when a CMP confirms its listener
+    synchronously but after the deadline.
   - Worker-Log F-06: checked bearer auth (`401`) strictly before decoding
     malformed percent-encoding (`400`) on `GET /receipts/:consentId`.
   - Worker-Log F-25: switched to fatal UTF-8 decoding and RFC 9110
     `Content-Length` validation (`400`/`413`), bumped `compatibility_date` to
-    `"2026-12-17"`, and dropped redundant `nodejs_compat`.
+    `"2026-12-17"`, and dropped redundant `nodejs_compat`. The test suite runs
+    the Worker with Node.js compatibility disabled.
+  - Worker-Log: a broken request stream returns `400` "Request body could not be
+    read." instead of being reported as invalid UTF-8, and every `405` carries
+    `Allow`.
   - Fixed UTC minute-boundary flakiness in the `worker-log` rate-limit test.
 - **Scripts & examples (M5):**
   - F-02: added shared `parseTrailingJson` (reverse column-0 scan) and
@@ -212,7 +248,7 @@ All notable changes to this project are documented in this file.
     `resetAll()` hash clearing.
   - Docs & release procedure: removed extra `-- ` flags in `RELEASING.md` for
     `pnpm@11.15.1` and added root `package.json` to the version-bump list;
-    corrected stale line references, SPDX counts, and prose in
+    revised prose in
     `specs/SECURITY_CHECKLIST.md`, `specs/07_KNOWN_GAPS.md`,
     `specs/US_NOTES.md`, `specs/03_MASTER_PRODUCTION_SPEC.md`,
     `CONTRIBUTING.md`, `examples/README.md`, and

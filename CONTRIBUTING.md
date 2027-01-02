@@ -53,14 +53,14 @@ what you see is what a deployment sees.
 
 ## The gates
 
-CI runs one job that executes every gate in order. `pnpm check` is that same
-chain, and it is the command to run before opening a pull request:
+CI runs one job that executes every gate in order. `pnpm check` runs the first
+eleven of them, and it is the command to run before opening a pull request:
 
 ```sh
 pnpm check
 ```
 
-The eleven gates, in the order they run:
+The twelve gates, in the order they run:
 
 | Gate | Command | What it enforces |
 |---|---|---|
@@ -75,6 +75,7 @@ The eleven gates, in the order they run:
 | Static quickstart portability | `pnpm quickstarts:portability` | The quickstarts work from a plain static server |
 | E2E tests | `pnpm e2e` | Chromium behavior fixtures, including pre-decision network silence |
 | Accessibility tests | `pnpm a11y` | axe-core over the banner, preferences, and opt-out surfaces |
+| Dependency audit (CI only) | `pnpm audit` | No known advisory in the dependency tree; needs the npm registry, so `pnpm check` leaves it out |
 
 Individual gates are fine to run on their own while iterating. `pnpm check` is
 slow because it builds and drives a browser; run it once before you push

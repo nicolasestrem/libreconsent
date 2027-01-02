@@ -8,6 +8,8 @@ interface SyntheticPageOptions {
   bodyAfter?: string;
   config?: Record<string, unknown>;
   options?: Record<string, unknown>;
+  /** Region the fixture's resolver reports; no resolver is set when omitted. */
+  region?: string;
 }
 
 const DEFAULT_CONFIG: Record<string, unknown> = {
@@ -55,6 +57,7 @@ async function mountSyntheticPage(
   const bodyAfter = spec.bodyAfter ?? "";
   const serializedConfig = JSON.stringify(spec.config ?? DEFAULT_CONFIG);
   const serializedOptions = JSON.stringify(spec.options ?? {});
+  const serializedRegion = JSON.stringify(spec.region ?? null);
 
   const body = `<!doctype html>
 <html ${htmlAttrs}>
@@ -74,7 +77,12 @@ async function mountSyntheticPage(
     <script src="/dist/core.global.js"></script>
     <script src="/dist/ui.global.js"></script>
     <script>
-      window.__lcApi = LibreConsentCore.init(${serializedConfig});
+      const config = ${serializedConfig};
+      const region = ${serializedRegion};
+      if (region !== null) {
+        config.resolveRegion = () => Promise.resolve(region);
+      }
+      window.__lcApi = LibreConsentCore.init(config);
       window.__lcUi = LibreConsentUi.mount(window.__lcApi, ${serializedOptions});
     </script>
   </body>
@@ -611,4 +619,153 @@ test("hostile host typography is reset while dir=rtl is preserved (UI-6, UI-8)",
   const modal = page.locator("[data-lc-preferences]");
   await expect(modal).toBeVisible();
   await expect(modal).toHaveCSS("direction", "rtl");
+});
+
+/** Names of the copy elements whose text runs past their own box. */
+function overflowingCopy(dialog: Element): string[] {
+  const nodes = [
+    dialog,
+    ...dialog.querySelectorAll(
+      ".lc-title, .lc-text, .lc-status, .lc-modal-head, .lc-modal-body",
+    ),
+  ];
+  return nodes
+    .filter((node) => node.scrollWidth > node.clientWidth)
+    .map((node) => node.className);
+}
+
+test("unbroken 200-character titles, descriptions, and statuses wrap at 320px (UI-3)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const unbroken = "W".repeat(200);
+  const config = {
+    ...DEFAULT_CONFIG,
+    i18n: {
+      translations: {
+        en: {
+          "category.analytics.label": "Analytics",
+          "category.analytics.description":
+            "Measures how visitors use this site.",
+          "service.ga4.label": "Google Analytics 4",
+          "cookie.ga.purpose": "Distinguishes visitors.",
+          "ui.title": unbroken,
+          "ui.description": unbroken,
+          "ui.preferences.title": unbroken,
+          "ui.preferences.description": unbroken,
+          "ui.optOut.title": unbroken,
+          "ui.optOut.done": unbroken,
+          "ui.optOut.gpcHonored": unbroken,
+        },
+      },
+    },
+  };
+
+  for (const layout of ["bar-bottom", "box", "modal"] as const) {
+    await mountSyntheticPage(page, `unbroken-${layout}`, {
+      config,
+      options: { layout },
+    });
+    const banner = page.locator("[data-lc-banner]");
+    await expect(banner.locator(".lc-title")).toHaveText(unbroken);
+    await expect(banner.locator(".lc-text")).toHaveText(unbroken);
+    expect(await banner.evaluate(overflowingCopy)).toEqual([]);
+  }
+
+  await page.locator('[data-lc-action="customize"]').click();
+  const preferences = page.locator("[data-lc-preferences]");
+  await expect(preferences.locator(".lc-title")).toHaveText(unbroken);
+  await expect(preferences.locator(".lc-text")).toHaveText(unbroken);
+  expect(await preferences.evaluate(overflowingCopy)).toEqual([]);
+
+  // Only a GPC-honored opt-out renders the status.
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "globalPrivacyControl", {
+      configurable: true,
+      get: () => true,
+    });
+  });
+  await mountSyntheticPage(page, "unbroken-opt-out", {
+    config: {
+      ...config,
+      // The US module requires the category its ad signals map to.
+      categories: [
+        {
+          id: "marketing",
+          label: "category.analytics.label",
+          description: "category.analytics.description",
+        },
+      ],
+      usPrivacy: { enabled: true, doNotSellSelector: "#do-not-sell" },
+    },
+    region: "US-CA",
+    bodyBefore: '<button id="do-not-sell" type="button">Opt out</button>',
+  });
+  await page.locator("#do-not-sell").click();
+  const optOut = page.locator("[data-lc-optout]");
+  for (const selector of [".lc-title", ".lc-text", ".lc-status"]) {
+    await expect(optOut.locator(selector)).toHaveText(unbroken);
+  }
+  expect(await optOut.evaluate(overflowingCopy)).toEqual([]);
+
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+});
+
+test("a bar-bottom banner taller than the viewport scrolls to every button (UI-3)", async ({
+  page,
+}) => {
+  for (const height of [200, 256]) {
+    await page.setViewportSize({ width: 320, height });
+    await mountSyntheticPage(page, `short-bar-${height}`, {
+      options: { layout: "bar-bottom" },
+    });
+    const banner = page.locator('[data-lc-banner][data-layout="bar-bottom"]');
+    await expect(banner).toBeVisible();
+    await expect(banner).toHaveCSS("overflow-y", "auto");
+
+    const rect = await banner.boundingBox();
+    expect(rect?.y ?? -1).toBeGreaterThanOrEqual(0);
+    expect((rect?.y ?? 0) + (rect?.height ?? 0)).toBeLessThanOrEqual(height);
+    // Guards the premise: without overflow nothing here would need to scroll.
+    expect(
+      await banner.evaluate((el) => el.scrollHeight - el.clientHeight),
+    ).toBeGreaterThan(0);
+
+    for (const action of ["accept", "reject", "customize"] as const) {
+      const button = banner.locator(`[data-lc-action="${action}"]`);
+      await button.scrollIntoViewIfNeeded();
+      const box = await button.boundingBox();
+      expect(box?.y ?? -1).toBeGreaterThanOrEqual(0);
+      expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height);
+    }
+  }
+});
+
+test("scrolled bar-bottom and box banners keep their end padding (UI-3)", async ({
+  page,
+}) => {
+  for (const layout of ["bar-bottom", "box"] as const) {
+    for (const height of [200, 256]) {
+      await page.setViewportSize({ width: 320, height });
+      await mountSyntheticPage(page, `end-padding-${layout}-${height}`, {
+        options: { layout },
+      });
+      const gap = await page.locator("[data-lc-banner]").evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        const last = el.querySelector('[data-lc-action="customize"]');
+        return (
+          el.getBoundingClientRect().bottom -
+          (last?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)
+        );
+      });
+      // One pixel under the 16px token absorbs fractional scroll offsets.
+      expect(gap).toBeGreaterThanOrEqual(15);
+    }
+  }
 });

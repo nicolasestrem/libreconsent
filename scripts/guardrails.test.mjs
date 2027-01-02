@@ -753,11 +753,31 @@ describe("library guardrails", () => {
         expectedPattern,
       );
     }
-
-    const repeated =
-      "Object.defineProperties(foo, { bar: { value: 1 } });\n".repeat(5_000);
-    const start = performance.now();
-    expect(findViolations(repeated, "packages/bridge/src/perf.ts")).toEqual([]);
-    expect(performance.now() - start).toBeLessThan(500);
   });
+
+  test("the scanner stays linear on long repetitive sources", () => {
+    const scan = (lines) => {
+      const source =
+        "Object.defineProperties(foo, { bar: { value: 1 } });\n".repeat(lines);
+      const start = performance.now();
+      const findings = findViolations(source, "packages/bridge/src/perf.ts");
+      const elapsed = performance.now() - start;
+      expect(findings).toEqual([]);
+      return elapsed;
+    };
+
+    // Compare growth rather than wall-clock time, so a slow machine slows both
+    // sides equally. Sixteen times the input costs a linear scan about 16x; it
+    // measured about 130x with a quadratic pattern added. Repeat rounds keep
+    // the fastest samples, so one badly timed pause cannot fail a linear scan.
+    const maximumGrowth = 48;
+    let small = Number.POSITIVE_INFINITY;
+    let large = Number.POSITIVE_INFINITY;
+    for (let round = 0; round < 5; round += 1) {
+      small = Math.min(small, scan(1_000));
+      large = Math.min(large, scan(16_000));
+      if (large / small < maximumGrowth) break;
+    }
+    expect(large / small).toBeLessThan(maximumGrowth);
+  }, 60_000);
 });

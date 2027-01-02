@@ -60,7 +60,7 @@ interface BridgeConfig {
 | Option | Default | Behavior |
 |---|---|---|
 | `timeoutMs` | `3000` | Integer from `1` to `2147483647` (max 32-bit signed timer value), in milliseconds, for discovering `window.__tcfapi` and receiving successful listener-registration confirmation. Explicit `null` is rejected synchronously with `TypeError` at `timeoutMs`. |
-| `purposeMapping` | `DEFAULT_PURPOSE_MAPPING` | Complete replacement mapping from category IDs to TCF purposes. It is not merged with the defaults. |
+| `purposeMapping` | `DEFAULT_PURPOSE_MAPPING` | Complete replacement mapping from category IDs to TCF purposes. It is not merged with the defaults. Omit it to use them; explicit `null` is rejected synchronously with `TypeError`. |
 | `fallback` | none | Factory invoked only after the discovery deadline. It returns a structural read/events API compatible with the core `ConsentApi`. |
 
 Invalid configuration throws synchronously. `necessary` is always granted and

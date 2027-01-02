@@ -150,7 +150,8 @@ both together; there is no token that demotes only the reject action (UI-7).
 Strings come from a layered fallback chain guarded by own-property checks:
 `uiEn` → `uiReference(config.i18n.default)` (base-language aware) →
 `uiReference(locale)` → host `i18n.translations[locale]`. Any key can be
-overridden per locale in the core config.
+overridden per locale in the core config. An override in the default locale also
+reaches the locales that do not set the same key, so set it in each of them.
 
 With `i18n.autoDetect: true`, the mounted locale is chosen from
 `navigator.languages`, preferring an exact tag match over a base-language match,
