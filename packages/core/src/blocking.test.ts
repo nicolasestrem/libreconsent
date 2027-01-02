@@ -1894,6 +1894,52 @@ describe("dynamic injection safety net (BLK-4)", () => {
     },
   );
 
+  test("moves a queued net gate to its new category instead of registering it twice", async () => {
+    document.body.innerHTML = `
+      <script type="text/plain" data-cmp-category="analytics" id="slow" src="/slow.js"></script>
+    `;
+    const built = harness({
+      blocking: {
+        blocklist: [
+          { pattern: "stats.js", category: "analytics" },
+          { pattern: "ads.js", category: "marketing" },
+        ],
+        reloadOnWithdraw: true,
+      },
+    });
+    const reload = vi.fn();
+    controllerFor(built, reload);
+    const queued = inject("/stats.js", { id: "queued" });
+    document.body.append(queued);
+    await flushChain();
+    built.emit(decision({ necessary: true, analytics: true }));
+    await flushChain();
+    queued.src = "/ads.js";
+
+    const both = decision({
+      necessary: true,
+      analytics: true,
+      marketing: true,
+    });
+    built.emit(both);
+    script("slow").dispatchEvent(new Event("load"));
+    await flushChain();
+    const ran = script("queued");
+    expect(ran.getAttribute("src")).toBe("/ads.js");
+    ran.dispatchEvent(new Event("load"));
+
+    // Appending the spent original again must not run the script twice.
+    document.body.append(queued);
+    built.emit(both);
+    await flushChain();
+    expect(queued.isConnected).toBe(true);
+
+    // The script ran under marketing, so losing marketing must reload.
+    expect(reload).not.toHaveBeenCalled();
+    built.emit(decision({ necessary: true, analytics: true }));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   test("replays the newest src when one is assigned after the grant", async () => {
     const built = netFor();
     const gate = document.createElement("script");

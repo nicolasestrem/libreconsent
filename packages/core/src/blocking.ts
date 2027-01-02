@@ -491,17 +491,24 @@ export class BlockingController {
   private track(element: HTMLElement): GatedEntry | null {
     const category = element.getAttribute("data-cmp-category")?.trim();
     const service = element.getAttribute("data-cmp-service")?.trim() || null;
+    if (!category) {
+      return null;
+    }
+    const known = this.entries.filter((entry) => entry.element === element);
     if (
-      !category ||
-      this.entries.some(
-        (existing) =>
-          existing.element === element &&
-          // The net can move a reused element to another gate.
-          existing.category === category &&
-          existing.service === service,
+      known.some(
+        (entry) => entry.category === category && entry.service === service,
       )
     ) {
       return null;
+    }
+    // The net can move a reused element to another gate. One that has not run
+    // yet moves its entry; one that has keeps it, since withdrawal reads it.
+    const waiting = known.find((entry) => !entry.executed);
+    if (waiting !== undefined) {
+      waiting.category = category;
+      waiting.service = service;
+      return waiting;
     }
     const entry: GatedEntry = {
       kind: kindOf(element),
